@@ -1,0 +1,185 @@
+"""Pydantic models for structured LLM outputs and final brief."""
+
+from typing import Literal
+from pydantic import BaseModel, Field
+
+
+# ============================================================================
+# Intake & Clarification
+# ============================================================================
+
+class ParsedRequest(BaseModel):
+    """Structured hiring request extracted from user input."""
+    
+    role: str = Field(description="Job title or role (e.g., 'Data Analyst')")
+    location: str = Field(description="City or region (e.g., 'Bangalore', 'Texas')")
+    country: str = Field(
+        description="ISO country code for Adzuna API (e.g., 'in' for India, 'us' for USA)"
+    )
+    seniority: str | None = Field(
+        default=None, description="Seniority level: junior, mid, senior, or None"
+    )
+    remote: bool | None = Field(
+        default=None, description="Whether remote work is required"
+    )
+    currency: str = Field(
+        default="USD", description="Target currency for salary normalization"
+    )
+
+
+class ClarifyDecision(BaseModel):
+    """Decision on whether clarification is needed and what questions to ask."""
+    
+    is_clear: bool = Field(
+        description="True if the request is clear enough to proceed; False if ambiguous"
+    )
+    questions: list[str] = Field(
+        default_factory=list,
+        max_length=3,
+        description="Up to 3 clarifying questions to ask the user"
+    )
+    reasoning: str = Field(
+        description="Brief explanation of why clarification is or isn't needed"
+    )
+
+
+# ============================================================================
+# Search Planning
+# ============================================================================
+
+class SearchQuery(BaseModel):
+    """A single search query for the Adzuna API."""
+    
+    what: str = Field(description="Job title or keywords (e.g., 'data analyst')")
+    where: str = Field(description="Location string (e.g., 'bangalore', 'austin')")
+
+
+class SearchPlan(BaseModel):
+    """Plan for fetching job postings from Adzuna."""
+    
+    queries: list[SearchQuery] = Field(
+        description="List of search queries to execute (title variants, location variants)"
+    )
+    max_pages: int = Field(
+        default=2, ge=1, le=5, description="Maximum pages to fetch per query"
+    )
+    reasoning: str = Field(
+        description="Explanation of why these queries and pages were chosen"
+    )
+
+
+# ============================================================================
+# Analysis
+# ============================================================================
+
+class PostingFacts(BaseModel):
+    """Extracted facts from a single job posting (via LLM)."""
+    
+    posting_id: str = Field(description="Unique identifier from the posting")
+    normalized_title: str = Field(
+        description="Standardized job title (e.g., 'Data Analyst' even if posted as 'Data Ninja')"
+    )
+    seniority: Literal["junior", "mid", "senior", "unknown"] = Field(
+        description="Inferred seniority level"
+    )
+    skills: list[str] = Field(
+        description="List of technical skills mentioned (e.g., 'Python', 'SQL', 'Tableau')"
+    )
+    remote_friendly: bool = Field(
+        description="Whether the posting mentions remote work options"
+    )
+
+
+class SalaryStats(BaseModel):
+    """Computed salary statistics (deterministic, not LLM-generated)."""
+    
+    currency: str = Field(description="Currency used for normalization (e.g., 'USD')")
+    median: float | None = Field(description="Median annual salary")
+    p25: float | None = Field(description="25th percentile annual salary")
+    p75: float | None = Field(description="75th percentile annual salary")
+    disclosure_share: float = Field(
+        description="Fraction of postings that disclosed salary (0.0 to 1.0)"
+    )
+    n_with_salary: int = Field(description="Number of postings with salary data")
+    n_total: int = Field(description="Total number of postings analyzed")
+
+
+class Insight(BaseModel):
+    """A single market insight with confidence level."""
+    
+    text: str = Field(description="The insight narrative")
+    confidence: Literal["High", "Medium", "Low"] = Field(
+        description="Confidence level based on sample size and data quality"
+    )
+    n_postings: int = Field(
+        description="Number of postings this insight is based on"
+    )
+
+
+class Recommendations(BaseModel):
+    """Hiring recommendations based on market data."""
+    
+    suggested_titles: list[str] = Field(
+        description="Job titles to use in hiring (most common variants)"
+    )
+    salary_band: str = Field(
+        description="Recommended salary range (e.g., '$70k-$95k annually')"
+    )
+    top_skills: list[str] = Field(
+        max_length=10, description="Top 10 skills to look for or mention"
+    )
+
+
+class HiringOutlook(BaseModel):
+    """Overall hiring outlook assessment."""
+    
+    verdict: Literal["Favourable", "Competitive", "Hard to fill"] = Field(
+        description="Market difficulty assessment"
+    )
+    reason: str = Field(
+        max_length=200, description="One-line explanation for the verdict"
+    )
+
+
+class RunNotes(BaseModel):
+    """Metadata about the agent run."""
+    
+    questions_asked: list[str] = Field(
+        default_factory=list, description="Clarifying questions asked"
+    )
+    answers_given: dict[str, str] = Field(
+        default_factory=dict, description="User's answers to questions"
+    )
+    postings_analyzed: int = Field(description="Total number of postings analyzed")
+    assumptions: list[str] = Field(
+        default_factory=list,
+        description="Assumptions made (thin data, missing salaries, etc.)"
+    )
+    fetch_issues: list[str] = Field(
+        default_factory=list,
+        description="Any API errors, rate limits, or retry attempts"
+    )
+
+
+# ============================================================================
+# Final Brief
+# ============================================================================
+
+class Brief(BaseModel):
+    """Complete market brief output."""
+    
+    summary: str = Field(
+        description="High-level summary of the market for this role and location"
+    )
+    insights: list[Insight] = Field(
+        description="Key market insights with confidence levels"
+    )
+    recommendations: Recommendations = Field(
+        description="Actionable hiring recommendations"
+    )
+    hiring_outlook: HiringOutlook = Field(
+        description="Overall difficulty assessment"
+    )
+    run_notes: RunNotes = Field(
+        description="Run metadata: questions, assumptions, data quality"
+    )
