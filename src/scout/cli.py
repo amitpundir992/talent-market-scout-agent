@@ -6,8 +6,9 @@ import json
 from typing import Any
 from langgraph.types import Command
 
-from scout.config import validate_config
+from scout.config import validate_config, LLM_PROVIDER, LLM_MODEL
 from scout.graph import build_graph
+from scout.llm import get_llm
 
 # Fix Windows console encoding for emoji
 if sys.platform == "win32":
@@ -80,7 +81,7 @@ def handle_interrupt(interrupt_value: dict) -> dict[str, str]:
     return answers
 
 
-def run_agent(request: str, thread_id: str = "default") -> dict:
+def run_agent(request: str, thread_id: str = "default", pre_answers: dict[str, str] | None = None) -> dict:
     """
     Run the agent with a hiring request.
     
@@ -89,6 +90,7 @@ def run_agent(request: str, thread_id: str = "default") -> dict:
     Args:
         request: The hiring request string (e.g., "Data Analyst, Bangalore")
         thread_id: Thread ID for the conversation (for checkpointer)
+        pre_answers: Optional dict of pre-supplied answers for non-interactive mode
     
     Returns:
         Final state dict
@@ -102,6 +104,21 @@ def run_agent(request: str, thread_id: str = "default") -> dict:
         print("\nPlease set up your .env file with required API keys.")
         print("See .env.example for reference.")
         sys.exit(1)
+    
+    # Display LLM configuration and ping
+    print_section("LLM CONFIGURATION")
+    print(f"Provider: {LLM_PROVIDER}")
+    print(f"Model: {LLM_MODEL}")
+    
+    try:
+        llm = get_llm()
+        # Ping the LLM with a minimal call
+        from langchain_core.messages import HumanMessage
+        response = llm.invoke([HumanMessage(content="ping")])
+        safe_print("✓ LLM connection verified")
+    except Exception as e:
+        safe_print(f"⚠️  LLM ping failed: {e}")
+        print("Continuing anyway...")
     
     # Build graph
     print_section("BUILDING GRAPH")
@@ -153,7 +170,21 @@ def run_agent(request: str, thread_id: str = "default") -> dict:
                     if task.interrupts:
                         # Handle the interrupt
                         interrupt_value = task.interrupts[0].value
-                        answers = handle_interrupt(interrupt_value)
+                        
+                        # Use pre-supplied answers if available
+                        if pre_answers:
+                            print_section("USING PRE-SUPPLIED ANSWERS")
+                            print(f"Reasoning: {interrupt_value.get('reasoning', 'N/A')}")
+                            questions = interrupt_value.get("questions", [])
+                            print(f"\nQuestions ({len(questions)}):")
+                            for i, q in enumerate(questions, 1):
+                                print(f"  {i}. {q}")
+                            print(f"\nAnswers provided:")
+                            for q, a in pre_answers.items():
+                                print(f"  {q}: {a}")
+                            answers = pre_answers
+                        else:
+                            answers = handle_interrupt(interrupt_value)
                         
                         # Resume with answers
                         print_section("RESUMING EXECUTION")
@@ -205,12 +236,36 @@ def main() -> None:
         metavar="FILE",
         help="Save results to file (e.g., results.json)"
     )
+    parser.add_argument(
+        "--answers",
+        "-a",
+        type=str,
+        metavar="JSON",
+        help='Answers to clarification questions as JSON, e.g., \'{"Q1": "answer1", "Q2": "answer2"}\''
+    )
+    parser.add_argument(
+        "--thread-id",
+        "-t",
+        type=str,
+        default="default",
+        help="Thread ID for conversation (default: 'default')"
+    )
     
     args = parser.parse_args()
     request = " ".join(args.request)
     
+    # Parse answers if provided
+    pre_answers = None
+    if args.answers:
+        try:
+            import json
+            pre_answers = json.loads(args.answers)
+        except json.JSONDecodeError as e:
+            safe_print(f"❌ Invalid JSON in --answers: {e}")
+            sys.exit(1)
+    
     try:
-        final_state = run_agent(request)
+        final_state = run_agent(request, thread_id=args.thread_id, pre_answers=pre_answers)
         
         # Save results if requested
         if args.save:

@@ -30,7 +30,7 @@ FALLBACK_MODEL = os.getenv("FALLBACK_MODEL")
 
 
 # ============================================================================
-# Adzuna API Settings
+# Fetch Settings
 # ============================================================================
 
 ADZUNA_BASE_URL = "https://api.adzuna.com/v1/api/jobs"
@@ -39,6 +39,9 @@ ADZUNA_MAX_DAYS_OLD = 30  # Only fetch jobs posted in last 30 days
 ADZUNA_TIMEOUT_SECONDS = 30  # HTTP timeout
 ADZUNA_MAX_RETRIES = 3  # Max retry attempts on 429/5xx
 ADZUNA_BACKOFF_BASE = 2  # Exponential backoff base (seconds)
+ADZUNA_FETCH_DELAY = 0.5  # Delay between API calls (seconds)
+
+MAX_POSTINGS = 300  # Cap on total postings to fetch
 
 
 # ============================================================================

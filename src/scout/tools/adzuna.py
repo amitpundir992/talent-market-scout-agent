@@ -103,12 +103,11 @@ def search_jobs(
 # Deduplication Helpers
 # ============================================================================
 
-def normalize_posting_key(posting: dict) -> str:
+def normalize_title_company_location(posting: dict) -> str:
     """
-    Generate a normalized key for deduplication.
+    Generate normalized key for layer 2 dedupe: title + company + location.
     
-    Uses title + company + location (lowercase, stripped).
-    If those are identical, the posting is considered a duplicate.
+    All lowercase, stripped whitespace.
     """
     title = posting.get("title", "").lower().strip()
     company = posting.get("company", {})
@@ -126,49 +125,89 @@ def normalize_posting_key(posting: dict) -> str:
     return f"{title}|{company_name}|{location_str}"
 
 
-def deduplicate_postings(postings: list[dict]) -> list[dict]:
+def normalize_company_description_prefix(posting: dict) -> str:
     """
-    Remove duplicate postings.
+    Generate normalized key for layer 3 dedupe: company + first 150 chars of description.
     
-    Strategy:
-    1. Prefer deduplication by Adzuna 'id' if present
-    2. Fall back to normalized key (title|company|location)
+    Catches same posting with different titles.
+    """
+    company = posting.get("company", {})
+    if isinstance(company, dict):
+        company_name = company.get("display_name", "").lower().strip()
+    else:
+        company_name = str(company).lower().strip()
+    
+    description = posting.get("description", "")[:150].lower().strip()
+    
+    return f"{company_name}|{description}"
+
+
+def deduplicate_postings_3_layer(postings: list[dict]) -> tuple[list[dict], dict[str, int]]:
+    """
+    Remove duplicate postings using 3-layer strategy.
+    
+    Layer 1: By Adzuna 'id'
+    Layer 2: By normalized title + company + location
+    Layer 3: By company + first 150 chars of description (catches same posting with different titles)
     
     Returns:
-        List of unique postings (first occurrence kept)
+        Tuple of (unique_postings, stats_dict)
+        stats_dict contains: {'layer1_removed', 'layer2_removed', 'layer3_removed'}
     """
     seen_ids = set()
-    seen_keys = set()
+    seen_title_company_location = set()
+    seen_company_desc_prefix = set()
+    
     unique = []
+    layer1_removed = 0
+    layer2_removed = 0
+    layer3_removed = 0
     
     for posting in postings:
-        # Check ID first
+        # Layer 1: Check Adzuna ID
         posting_id = posting.get("id")
         if posting_id:
             if posting_id in seen_ids:
+                layer1_removed += 1
                 continue
             seen_ids.add(posting_id)
         
-        # Check normalized key
-        key = normalize_posting_key(posting)
-        if key in seen_keys:
+        # Layer 2: Check normalized title + company + location
+        key2 = normalize_title_company_location(posting)
+        if key2 and key2 in seen_title_company_location:
+            layer2_removed += 1
             continue
-        seen_keys.add(key)
+        if key2:
+            seen_title_company_location.add(key2)
+        
+        # Layer 3: Check company + description prefix
+        key3 = normalize_company_description_prefix(posting)
+        if key3 and key3 in seen_company_desc_prefix:
+            layer3_removed += 1
+            continue
+        if key3:
+            seen_company_desc_prefix.add(key3)
         
         unique.append(posting)
     
-    return unique
+    stats = {
+        'layer1_removed': layer1_removed,
+        'layer2_removed': layer2_removed,
+        'layer3_removed': layer3_removed,
+    }
+    
+    return unique, stats
 
 
-def merge_and_dedupe(existing: list[dict], new: list[dict]) -> list[dict]:
+def merge_and_dedupe(existing: list[dict], new: list[dict]) -> tuple[list[dict], dict[str, int]]:
     """
-    Merge two lists of postings and deduplicate.
+    Merge two lists of postings and deduplicate using 3-layer strategy.
     
     Args:
         existing: Current list of postings
         new: New postings to merge in
     
     Returns:
-        Combined deduplicated list
+        Tuple of (combined_deduplicated_list, dedupe_stats)
     """
-    return deduplicate_postings(existing + new)
+    return deduplicate_postings_3_layer(existing + new)
