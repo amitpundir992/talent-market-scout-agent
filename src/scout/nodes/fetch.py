@@ -20,8 +20,6 @@ For each query, call search_jobs for pages 1 through max_pages:
 - where: the location
 - country: the country code (from the plan)
 - page: the page number (1-indexed)
-- results_per_page: 50 (default)
-- max_days_old: 30 (default)
 
 Call the tool multiple times to cover all query × page combinations. After you've made all the calls needed to cover the plan, respond with "DONE"."""
 

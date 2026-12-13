@@ -75,3 +75,4 @@ test_*.json
 PROGRESS.md
 PHASE*.md
 !docs/PHASE*.md
+docs/dev-notes/

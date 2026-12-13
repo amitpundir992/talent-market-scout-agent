@@ -24,8 +24,6 @@ def search_jobs(
     where: str,
     country: str = "us",
     page: int = 1,
-    results_per_page: int = ADZUNA_RESULTS_PER_PAGE,
-    max_days_old: int = ADZUNA_MAX_DAYS_OLD,
 ) -> dict[str, Any]:
     """
     Search for job postings using the Adzuna API.
@@ -35,13 +33,15 @@ def search_jobs(
         where: Location string (e.g., 'bangalore', 'austin', 'new york')
         country: ISO country code ('us', 'in', 'gb', etc.)
         page: Page number (1-indexed)
-        results_per_page: Number of results per page (max 50)
-        max_days_old: Only return jobs posted within this many days
     
     Returns:
         dict with 'results' (list of postings), 'count' (total available),
         or 'error' key if request failed.
     """
+    
+    # Fixed parameters from config (not controlled by model)
+    results_per_page = ADZUNA_RESULTS_PER_PAGE
+    max_days_old = ADZUNA_MAX_DAYS_OLD
     
     url = f"{ADZUNA_BASE_URL}/{country}/search/{page}"
     
@@ -50,7 +50,7 @@ def search_jobs(
         "app_key": ADZUNA_APP_KEY,
         "what": what,
         "where": where,
-        "results_per_page": min(results_per_page, ADZUNA_RESULTS_PER_PAGE),
+        "results_per_page": results_per_page,
         "max_days_old": max_days_old,
         "content-type": "application/json",
     }
