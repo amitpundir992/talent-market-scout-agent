@@ -59,7 +59,7 @@ def handle_interrupt(interrupt_value: dict) -> dict[str, str]:
         interrupt_value: The interrupt data from the graph
     
     Returns:
-        Dictionary mapping questions to answers
+        Dictionary mapping question indices to answers (1-indexed)
     """
     print_section("CLARIFICATION NEEDED")
     
@@ -76,7 +76,7 @@ def handle_interrupt(interrupt_value: dict) -> dict[str, str]:
     for i, question in enumerate(questions, 1):
         print(f"{i}. {question}")
         answer = input("   Your answer: ").strip()
-        answers[question] = answer
+        answers[str(i)] = answer  # Use string index as key
     
     return answers
 
@@ -180,18 +180,20 @@ def run_agent(request: str, thread_id: str = "default", pre_answers: dict[str, s
                             for i, q in enumerate(questions, 1):
                                 print(f"  {i}. {q}")
                             print(f"\nAnswers provided:")
-                            for q, a in pre_answers.items():
-                                print(f"  {q}: {a}")
+                            for idx, a in pre_answers.items():
+                                print(f"  {idx}. {a}")
                             answers = pre_answers
                         else:
                             answers = handle_interrupt(interrupt_value)
                         
-                        # Resume with answers
+                        # Resume with answers using Command(resume=...)
                         print_section("RESUMING EXECUTION")
-                        graph.update_state(
-                            config,
-                            {"answers": answers},
-                        )
+                        # Clear initial_state so we don't re-invoke with it
+                        initial_state = None
+                        # Resume by invoking with Command(resume=answers)
+                        # The next iteration will call graph.stream(None, config)
+                        # which continues from the interrupt
+                        graph.invoke(Command(resume=answers), config)
                         break
                 else:
                     # No interrupts, but has next nodes - shouldn't happen in normal flow
@@ -241,7 +243,7 @@ def main() -> None:
         "-a",
         type=str,
         metavar="JSON",
-        help='Answers to clarification questions as JSON, e.g., \'{"Q1": "answer1", "Q2": "answer2"}\''
+        help='Answers to clarification questions as JSON by index, e.g., \'{"1": "Software", "2": "Austin", "3": "Senior"}\' or as a list \'["Software", "Austin", "Senior"]\''
     )
     parser.add_argument(
         "--thread-id",
@@ -259,7 +261,16 @@ def main() -> None:
     if args.answers:
         try:
             import json
-            pre_answers = json.loads(args.answers)
+            parsed = json.loads(args.answers)
+            # Support both dict with string keys "1", "2", "3" and list
+            if isinstance(parsed, list):
+                pre_answers = {str(i+1): ans for i, ans in enumerate(parsed)}
+            elif isinstance(parsed, dict):
+                # Ensure keys are strings
+                pre_answers = {str(k): v for k, v in parsed.items()}
+            else:
+                safe_print(f"❌ --answers must be a JSON object or array")
+                sys.exit(1)
         except json.JSONDecodeError as e:
             safe_print(f"❌ Invalid JSON in --answers: {e}")
             sys.exit(1)

@@ -3,6 +3,7 @@
 import time
 import httpx
 from typing import Any
+from difflib import SequenceMatcher
 from langchain_core.tools import tool
 
 from scout.config import (
@@ -127,9 +128,9 @@ def normalize_title_company_location(posting: dict) -> str:
 
 def normalize_company_description_prefix(posting: dict) -> str:
     """
-    Generate normalized key for layer 3 dedupe: company + first 150 chars of description.
+    Generate normalized key for layer 3 dedupe: company name.
     
-    Catches same posting with different titles.
+    This is used as a pre-filter before checking title similarity or description match.
     """
     company = posting.get("company", {})
     if isinstance(company, dict):
@@ -137,9 +138,26 @@ def normalize_company_description_prefix(posting: dict) -> str:
     else:
         company_name = str(company).lower().strip()
     
-    description = posting.get("description", "")[:150].lower().strip()
+    return company_name
+
+
+def titles_similar(title1: str, title2: str, threshold: float = 0.9) -> bool:
+    """
+    Check if two normalized titles are similar using difflib.
     
-    return f"{company_name}|{description}"
+    Args:
+        title1: First title (lowercase, stripped)
+        title2: Second title (lowercase, stripped)
+        threshold: Similarity threshold (default 0.9)
+    
+    Returns:
+        True if similarity >= threshold
+    """
+    if not title1 or not title2:
+        return False
+    
+    similarity = SequenceMatcher(None, title1, title2).ratio()
+    return similarity >= threshold
 
 
 def deduplicate_postings_3_layer(postings: list[dict]) -> tuple[list[dict], dict[str, int]]:
@@ -148,7 +166,7 @@ def deduplicate_postings_3_layer(postings: list[dict]) -> tuple[list[dict], dict
     
     Layer 1: By Adzuna 'id'
     Layer 2: By normalized title + company + location
-    Layer 3: By company + first 150 chars of description (catches same posting with different titles)
+    Layer 3: Same company AND (normalized titles with similarity >= 0.9 OR full description identical)
     
     Returns:
         Tuple of (unique_postings, stats_dict)
@@ -156,7 +174,8 @@ def deduplicate_postings_3_layer(postings: list[dict]) -> tuple[list[dict], dict
     """
     seen_ids = set()
     seen_title_company_location = set()
-    seen_company_desc_prefix = set()
+    # Layer 3: group by company for similarity checks
+    company_postings = {}  # company_name -> list of (posting, normalized_title, full_description)
     
     unique = []
     layer1_removed = 0
@@ -180,13 +199,35 @@ def deduplicate_postings_3_layer(postings: list[dict]) -> tuple[list[dict], dict
         if key2:
             seen_title_company_location.add(key2)
         
-        # Layer 3: Check company + description prefix
-        key3 = normalize_company_description_prefix(posting)
-        if key3 and key3 in seen_company_desc_prefix:
-            layer3_removed += 1
-            continue
-        if key3:
-            seen_company_desc_prefix.add(key3)
+        # Layer 3: Check same company + (similar title OR identical description)
+        company_name = normalize_company_description_prefix(posting)
+        
+        if company_name:
+            # Get normalized title and full description
+            title = posting.get("title", "").lower().strip()
+            description = posting.get("description", "").strip()
+            
+            # Check against existing postings from same company
+            is_duplicate = False
+            if company_name in company_postings:
+                for existing_title, existing_desc in company_postings[company_name]:
+                    # Check if titles are very similar (>= 0.9)
+                    if titles_similar(title, existing_title, threshold=0.9):
+                        is_duplicate = True
+                        break
+                    # OR if full descriptions are identical
+                    if description and existing_desc and description == existing_desc:
+                        is_duplicate = True
+                        break
+            
+            if is_duplicate:
+                layer3_removed += 1
+                continue
+            
+            # Add to company postings
+            if company_name not in company_postings:
+                company_postings[company_name] = []
+            company_postings[company_name].append((title, description))
         
         unique.append(posting)
     
