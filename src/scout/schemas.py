@@ -93,15 +93,41 @@ class PostingFacts(BaseModel):
 class SalaryStats(BaseModel):
     """Computed salary statistics (deterministic, not LLM-generated)."""
     
-    currency: str = Field(description="Currency used for normalization (e.g., 'USD')")
+    currency: str = Field(description="Currency used for normalization (e.g., 'USD', 'INR')")
+    period: str = Field(default="annual", description="Salary period (hourly, monthly, annual)")
     median: float | None = Field(description="Median annual salary")
     p25: float | None = Field(description="25th percentile annual salary")
     p75: float | None = Field(description="75th percentile annual salary")
     disclosure_share: float = Field(
         description="Fraction of postings that disclosed salary (0.0 to 1.0)"
     )
-    n_with_salary: int = Field(description="Number of postings with salary data")
+    n_disclosed: int = Field(description="Number of postings with disclosed salary data")
     n_total: int = Field(description="Total number of postings analyzed")
+    n_outliers_dropped: int = Field(default=0, description="Number of outliers removed via IQR")
+
+
+class DemandStats(BaseModel):
+    """Computed demand/posting activity statistics."""
+    
+    n_postings: int = Field(description="Total number of postings")
+    share_last_7d: float = Field(
+        description="Fraction of postings created in last 7 days (0.0 to 1.0)"
+    )
+    share_last_30d: float = Field(
+        description="Fraction of postings created in last 30 days (0.0 to 1.0)"
+    )
+    top_employers: list[tuple[str, int]] = Field(
+        default_factory=list,
+        description="Top 10 employers by posting count: [(company_name, count), ...]"
+    )
+
+
+class SkillCount(BaseModel):
+    """A skill with its count and share."""
+    
+    skill: str = Field(description="Canonicalized skill name")
+    count: int = Field(description="Number of postings mentioning this skill")
+    share: float = Field(description="Fraction of postings (0.0 to 1.0)")
 
 
 class Insight(BaseModel):

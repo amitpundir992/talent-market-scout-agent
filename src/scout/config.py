@@ -48,9 +48,16 @@ MAX_POSTINGS = 300  # Cap on total postings to fetch
 # Analysis Thresholds
 # ============================================================================
 
-MIN_POSTINGS_HIGH_CONFIDENCE = 30  # High confidence threshold
-MIN_POSTINGS_MEDIUM_CONFIDENCE = 10  # Medium confidence threshold
-# Below 10 postings = Low confidence
+# Confidence thresholds for market insights
+# - High: n >= 30 postings with consistent data (or consistency not applicable)
+# - Medium: 10 <= n < 30, or n >= 30 with mixed/inconsistent evidence
+# - Low: n < 10 (too thin for reliable conclusions)
+# These thresholds balance statistical reliability with practical utility:
+# 30 gives us reasonable confidence in percentiles; 10 is the minimum for
+# directional insights; below 10 we flag as thin data.
+MIN_POSTINGS_HIGH_CONFIDENCE = 30
+MIN_POSTINGS_MEDIUM_CONFIDENCE = 10
+CONSISTENCY_THRESHOLD = 0.6  # Minimum consistency for high confidence (60%)
 
 MAX_FETCH_RETRIES = 2  # Max times to broaden search if too few results
 MIN_POSTINGS_THRESHOLD = 10  # Minimum postings before broadening
