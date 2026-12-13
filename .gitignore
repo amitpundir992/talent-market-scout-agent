@@ -69,3 +69,4 @@ logs/
 # Results (may contain API data)
 results*.json
 output/
+test_*.json

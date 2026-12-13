@@ -1,12 +1,41 @@
 """CLI for running the Talent Market Scout Agent."""
 
 import sys
+import os
 import json
 from typing import Any
 from langgraph.types import Command
 
 from scout.config import validate_config
 from scout.graph import build_graph
+
+# Fix Windows console encoding for emoji
+if sys.platform == "win32":
+    os.system("chcp 65001 >nul 2>&1")
+    if hasattr(sys.stdout, 'reconfigure'):
+        try:
+            sys.stdout.reconfigure(encoding='utf-8')
+        except Exception:
+            pass  # If reconfiguration fails, proceed without emoji
+
+
+def safe_print(text: str) -> None:
+    """Print text with fallback for encoding issues."""
+    try:
+        print(text)
+    except UnicodeEncodeError:
+        # Fallback: replace emoji with simple text
+        replacements = {
+            '✅': '[OK]',
+            '❌': '[ERROR]',
+            '⚠️': '[WARNING]',
+            '📝': '[NOTE]',
+            '🔍': '[FETCH]',
+            '📋': '[NOTES]',
+        }
+        for emoji, replacement in replacements.items():
+            text = text.replace(emoji, replacement)
+        print(text)
 
 
 def print_section(title: str, content: Any = None) -> None:
@@ -69,7 +98,7 @@ def run_agent(request: str, thread_id: str = "default") -> dict:
     try:
         validate_config()
     except ValueError as e:
-        print(f"\n❌ Configuration error: {e}")
+        safe_print(f"\n❌ Configuration error: {e}")
         print("\nPlease set up your .env file with required API keys.")
         print("See .env.example for reference.")
         sys.exit(1)
@@ -105,12 +134,12 @@ def run_agent(request: str, thread_id: str = "default") -> dict:
                 # Print run notes if present
                 if "run_notes" in node_output:
                     for note in node_output["run_notes"]:
-                        print(f"\n  📝 {note}")
+                        safe_print(f"\n  📝 {note}")
                 
                 # Print fetch notes if present
                 if "fetch_notes" in node_output:
                     for note in node_output["fetch_notes"]:
-                        print(f"\n  🔍 {note}")
+                        safe_print(f"\n  🔍 {note}")
         
         # Check if interrupted
         snapshot = graph.get_state(config)
@@ -145,11 +174,11 @@ def run_agent(request: str, thread_id: str = "default") -> dict:
     
     # Print final state summary
     print_section("EXECUTION COMPLETE")
-    print(f"\n✅ Agent run finished.")
+    safe_print(f"\n✅ Agent run finished.")
     print(f"   Postings collected: {len(state.get('postings', []))}")
     
     if state.get("run_notes"):
-        print("\n📋 Run Notes:")
+        safe_print("\n📋 Run Notes:")
         for note in state["run_notes"]:
             print(f"   • {note}")
     
@@ -159,30 +188,54 @@ def run_agent(request: str, thread_id: str = "default") -> dict:
 def main() -> None:
     """Main CLI entry point."""
     
-    if len(sys.argv) < 2:
-        print("Usage: python -m scout.cli <hiring_request>")
-        print('Example: python -m scout.cli "Data Analyst, Bangalore"')
-        sys.exit(1)
+    import argparse
     
-    request = " ".join(sys.argv[1:])
+    parser = argparse.ArgumentParser(
+        description="Talent Market Scout Agent - Hiring market research"
+    )
+    parser.add_argument(
+        "request",
+        nargs="+",
+        help='Hiring request, e.g., "Data Analyst, Bangalore"'
+    )
+    parser.add_argument(
+        "--save",
+        "-s",
+        type=str,
+        metavar="FILE",
+        help="Save results to file (e.g., results.json)"
+    )
+    
+    args = parser.parse_args()
+    request = " ".join(args.request)
     
     try:
         final_state = run_agent(request)
         
-        # Optionally save results
-        print("\n" + "=" * 70)
-        save = input("Save results to file? (y/n): ").strip().lower()
-        if save == 'y':
-            filename = input("Filename (default: results.json): ").strip() or "results.json"
-            with open(filename, 'w', encoding='utf-8') as f:
+        # Save results if requested
+        if args.save:
+            with open(args.save, 'w', encoding='utf-8') as f:
                 json.dump(final_state, f, indent=2, default=str)
-            print(f"✅ Results saved to {filename}")
+            safe_print(f"\n✅ Results saved to {args.save}")
+        else:
+            # Optionally save results interactively
+            print("\n" + "=" * 70)
+            try:
+                save = input("Save results to file? (y/n): ").strip().lower()
+                if save == 'y':
+                    filename = input("Filename (default: results.json): ").strip() or "results.json"
+                    with open(filename, 'w', encoding='utf-8') as f:
+                        json.dump(final_state, f, indent=2, default=str)
+                    safe_print(f"✅ Results saved to {filename}")
+            except (EOFError, KeyboardInterrupt):
+                # Non-interactive mode or user cancelled
+                pass
     
     except KeyboardInterrupt:
-        print("\n\n⚠️  Interrupted by user.")
+        safe_print("\n\n⚠️  Interrupted by user.")
         sys.exit(0)
     except Exception as e:
-        print(f"\n❌ Error: {e}")
+        safe_print(f"\n❌ Error: {e}")
         import traceback
         traceback.print_exc()
         sys.exit(1)
