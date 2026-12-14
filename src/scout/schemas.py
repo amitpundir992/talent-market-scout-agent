@@ -91,6 +91,14 @@ class PostingFacts(BaseModel):
         default=None,
         description="Whether decision was based on title+description or title only (truncated/generic description)"
     )
+    relevance_source: Literal["rule_core", "rule_exclude", "llm"] | None = Field(
+        default=None,
+        description="How relevance was determined: core title rule, exclude rule, or LLM"
+    )
+    relevance_tier: Literal["core", "adjacent"] | None = Field(
+        default=None,
+        description="Core data analyst titles or adjacent roles (LLM-accepted)"
+    )
     normalized_title: str = Field(
         description="Standardized job title (e.g., 'Data Analyst' even if posted as 'Data Ninja')"
     )
@@ -116,9 +124,11 @@ class SalaryStats(BaseModel):
     
     currency: str = Field(description="Currency used for normalization (e.g., 'USD', 'INR')")
     period: str = Field(default="annual", description="Salary period (hourly, monthly, annual)")
-    median: float | None = Field(description="Median annual salary")
-    p25: float | None = Field(description="25th percentile annual salary")
-    p75: float | None = Field(description="75th percentile annual salary")
+    median: float | None = Field(description="Median annual salary (None if n_disclosed < 10)")
+    p25: float | None = Field(description="25th percentile annual salary (None if n_disclosed < 10)")
+    p75: float | None = Field(description="75th percentile annual salary (None if n_disclosed < 10)")
+    min_seen: float | None = Field(default=None, description="Minimum disclosed salary")
+    max_seen: float | None = Field(default=None, description="Maximum disclosed salary")
     disclosure_share: float = Field(
         description="Fraction of postings that disclosed salary (0.0 to 1.0)"
     )

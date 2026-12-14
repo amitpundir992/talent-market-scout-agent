@@ -228,10 +228,12 @@ Postings (batch {batch_index + 1}/{total_batches}):
     # Build a dict for quick lookup
     facts_by_id = {fact.posting_id: fact for fact in facts_list}
     
-    # Ensure all postings are covered and apply deterministic title-based override
+    # Ensure all postings are covered and apply deterministic title-based rules
     matched_facts = []
     n_omitted = 0
-    n_overridden = 0
+    n_rule_core = 0
+    n_rule_exclude = 0
+    n_llm = 0
     
     for posting in batch:
         posting_id = posting.get("id", "unknown")
@@ -240,28 +242,52 @@ Postings (batch {batch_index + 1}/{total_batches}):
             fact = facts_by_id[posting_id]
             fact_dict = fact.model_dump()
             
-            # Deterministic pre-check: override LLM if title matches data-analyst-family
+            # Deterministic title-based rules
             normalized_title = fact_dict.get("normalized_title", "").lower()
             
-            # Check if title is data-analyst-family
-            is_data_analyst_family = any(pattern in normalized_title for pattern in [
-                "data analyst", "business intelligence analyst", "bi analyst",
+            # CORE titles (force relevant=True)
+            core_patterns = [
+                "data analyst",
+                "senior data analyst", "sr data analyst", "sr. data analyst",
+                "lead data analyst", "junior data analyst", "associate data analyst",
+                "bi analyst", "business intelligence analyst",
                 "reporting analyst", "insights analyst", "analytics analyst"
-            ])
+            ]
             
-            # Check if title contains excluded terms
-            has_excluded_term = any(term in normalized_title for term in [
-                "clinical", "gis", "governance", "procurement", "supply chain",
-                "servicenow", "itsm", "hr systems", "workday", "salesforce",
-                "data engineer", "data scientist", "risk", "compliance"
-            ])
+            # EXCLUDE terms (force relevant=False)
+            exclude_terms = [
+                "engineer", "developer", "scientist", "science",
+                "clinical", "gis", "procurement", "governance", "compliance",
+                "risk", "salesforce", "servicenow", "workday", "product manager"
+            ]
             
-            # Override: if title is data-analyst-family and no excluded term, force relevant=True
-            if is_data_analyst_family and not has_excluded_term:
-                if fact_dict.get("is_relevant") is False:
-                    fact_dict["is_relevant"] = True
-                    fact_dict["relevance_reason"] = "Matches target role (title-based override)"
-                    n_overridden += 1
+            is_core = any(pattern in normalized_title for pattern in core_patterns)
+            has_exclude = any(term in normalized_title for term in exclude_terms)
+            
+            if has_exclude:
+                # Rule: EXCLUDE
+                fact_dict["is_relevant"] = False
+                if not fact_dict.get("relevance_reason"):
+                    fact_dict["relevance_reason"] = "Title contains excluded term (not data analysis)"
+                fact_dict["relevance_source"] = "rule_exclude"
+                fact_dict["relevance_tier"] = None
+                n_rule_exclude += 1
+            elif is_core:
+                # Rule: CORE (force relevant)
+                fact_dict["is_relevant"] = True
+                if not fact_dict.get("relevance_reason"):
+                    fact_dict["relevance_reason"] = "Core data analyst title"
+                fact_dict["relevance_source"] = "rule_core"
+                fact_dict["relevance_tier"] = "core"
+                n_rule_core += 1
+            else:
+                # LLM decision stands (adjacent roles like "business analyst")
+                fact_dict["relevance_source"] = "llm"
+                if fact_dict.get("is_relevant") is True:
+                    fact_dict["relevance_tier"] = "adjacent"
+                else:
+                    fact_dict["relevance_tier"] = None
+                n_llm += 1
             
             matched_facts.append(fact_dict)
         else:
@@ -272,6 +298,8 @@ Postings (batch {batch_index + 1}/{total_batches}):
                 "is_relevant": None,
                 "relevance_reason": "Omitted by model",
                 "evidence_quality": None,
+                "relevance_source": None,
+                "relevance_tier": None,
                 "normalized_title": "Unknown",
                 "seniority": "unknown",
                 "skills": [],
@@ -282,12 +310,11 @@ Postings (batch {batch_index + 1}/{total_batches}):
     batch_notes.append(
         f"✓ Batch {batch_index + 1}/{total_batches}: "
         f"analyzed {len(matched_facts)} postings, "
-        f"{n_relevant} relevant"
+        f"{n_relevant} relevant ({n_rule_core} core, {n_llm} LLM)"
     )
     
-    if n_overridden > 0:
-        batch_notes.append(f"  ℹ️  Overridden {n_overridden} to relevant (title match)")
-        logger.info(f"Batch {batch_index + 1}: overridden {n_overridden} postings based on title")
+    if n_rule_exclude > 0:
+        batch_notes.append(f"  ℹ️  Excluded {n_rule_exclude} by title rule")
     
     if n_omitted > 0:
         batch_notes.append(f"  ⚠️  Model omitted {n_omitted} postings")

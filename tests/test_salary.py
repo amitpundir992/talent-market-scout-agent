@@ -117,7 +117,7 @@ class TestComputeSalaryStats:
         assert stats.median is None
     
     def test_fewer_than_three_disclosed(self):
-        """Fewer than 3 disclosed salaries should return None stats."""
+        """Fewer than 10 disclosed salaries should return None stats but show min/max."""
         postings = [
             {"salary_min": 60000, "salary_is_predicted": "0"},
             {"salary_min": 70000, "salary_is_predicted": "0"},
@@ -130,9 +130,11 @@ class TestComputeSalaryStats:
         assert stats.median is None
         assert stats.p25 is None
         assert stats.p75 is None
+        assert stats.min_seen == 60000
+        assert stats.max_seen == 70000
     
     def test_exactly_three_disclosed(self):
-        """Three salaries should produce valid stats."""
+        """Three salaries should produce None stats (need 10)."""
         postings = [
             {"salary_min": 60000, "salary_is_predicted": "0"},
             {"salary_min": 70000, "salary_is_predicted": "0"},
@@ -140,10 +142,23 @@ class TestComputeSalaryStats:
         ]
         stats = compute_salary_stats(postings, "USD")
         assert stats.n_disclosed == 3
-        assert stats.median == 70000
-        # With 3 values, quartiles are the values themselves
+        assert stats.median is None
+        assert stats.min_seen == 60000
+        assert stats.max_seen == 80000
+    
+    def test_exactly_ten_disclosed(self):
+        """Ten salaries should produce valid stats."""
+        postings = [
+            {"salary_min": i * 10000, "salary_is_predicted": "0"}
+            for i in range(5, 15)  # 50k to 140k
+        ]
+        stats = compute_salary_stats(postings, "USD")
+        assert stats.n_disclosed == 10
+        assert stats.median is not None
         assert stats.p25 is not None
         assert stats.p75 is not None
+        assert stats.min_seen is not None
+        assert stats.max_seen is not None
     
     def test_disclosure_share(self):
         """Disclosure share should be correct fraction."""
@@ -160,8 +175,8 @@ class TestComputeSalaryStats:
         assert stats.disclosure_share == 0.6
     
     def test_outlier_removal(self):
-        """Outliers should be removed via IQR rule."""
-        # Salaries: 50k, 60k, 70k, 80k, 90k, 500k (outlier)
+        """Outliers should be removed via IQR rule with enough data."""
+        # Salaries: 50k to 90k + outlier 500k - but only 6 total, so no percentiles
         postings = [
             {"salary_min": 50000, "salary_is_predicted": "0"},
             {"salary_min": 60000, "salary_is_predicted": "0"},
@@ -172,12 +187,27 @@ class TestComputeSalaryStats:
         ]
         stats = compute_salary_stats(postings, "USD")
         assert stats.n_disclosed == 6
+        # With only 6, we don't compute percentiles (need 10)
+        assert stats.median is None
+        assert stats.min_seen == 50000
+        assert stats.max_seen == 500000
+    
+    def test_outlier_removal_with_enough_data(self):
+        """Outliers should be removed when we have >= 10 salaries."""
+        postings = [
+            {"salary_min": i * 10000, "salary_is_predicted": "0"}
+            for i in range(5, 15)  # 50k to 140k (10 salaries)
+        ] + [
+            {"salary_min": 500000, "salary_is_predicted": "0"}  # Outlier
+        ]
+        stats = compute_salary_stats(postings, "USD")
+        assert stats.n_disclosed == 11
         assert stats.n_outliers_dropped == 1
-        # Median should be around 70-80k (not affected by 500k)
-        assert 65000 <= stats.median <= 85000
+        # Median should be around 90-100k (not affected by 500k)
+        assert 85000 <= stats.median <= 105000
     
     def test_mixed_periods(self):
-        """Hourly, monthly, and annual salaries should all be normalized."""
+        """Hourly, monthly, and annual salaries should all be normalized (but < 10 total)."""
         postings = [
             {"salary_min": 30, "salary_is_predicted": "0"},  # Hourly: 30 * 2080 = 62,400
             {"salary_min": 5000, "salary_is_predicted": "0"},  # Monthly: 5000 * 12 = 60,000
@@ -185,11 +215,14 @@ class TestComputeSalaryStats:
         ]
         stats = compute_salary_stats(postings, "USD")
         assert stats.n_disclosed == 3
-        # All should be in 60-70k range after normalization
-        assert 60000 <= stats.median <= 70000
+        # With only 3, no percentiles
+        assert stats.median is None
+        # But min/max should show normalized values
+        assert 60000 <= stats.min_seen <= 65000
+        assert 68000 <= stats.max_seen <= 72000
     
     def test_currency_specific_thresholds(self):
-        """INR should use different thresholds than USD."""
+        """INR should use different thresholds than USD (but < 10 total)."""
         postings = [
             {"salary_min": 50000, "salary_is_predicted": "0"},  # Monthly in INR
             {"salary_min": 1200000, "salary_is_predicted": "0"},  # Annual in INR
@@ -198,9 +231,11 @@ class TestComputeSalaryStats:
         stats = compute_salary_stats(postings, "INR")
         assert stats.n_disclosed == 3
         assert stats.currency == "INR"
+        # With only 3, no percentiles
+        assert stats.median is None
         # First should be converted: 50k * 12 = 600k
-        # Median should be around 1.2M
-        assert 1000000 <= stats.median <= 1300000
+        assert stats.min_seen == 600000
+        assert stats.max_seen == 1500000
     
     def test_pay_confidence_low_when_few_disclosed(self):
         """pay_confidence should be Low when n_disclosed < 10."""

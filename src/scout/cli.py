@@ -249,12 +249,19 @@ def main() -> None:
         "--thread-id",
         "-t",
         type=str,
-        default="default",
-        help="Thread ID for conversation (default: 'default')"
+        default=None,
+        help="Thread ID for conversation (default: generate fresh uuid4)"
     )
     
     args = parser.parse_args()
     request = " ".join(args.request)
+    
+    # Generate fresh thread_id if not provided
+    if not args.thread_id:
+        import uuid
+        thread_id = str(uuid.uuid4())
+    else:
+        thread_id = args.thread_id
     
     # Parse answers if provided
     pre_answers = None
@@ -275,7 +282,7 @@ def main() -> None:
             sys.exit(1)
     
     try:
-        final_state = run_agent(request, thread_id=args.thread_id, pre_answers=pre_answers)
+        final_state = run_agent(request, thread_id=thread_id, pre_answers=pre_answers)
         
         # Save results if requested
         if args.save:

@@ -41,14 +41,19 @@ def merge_node(state: GraphState) -> dict:
     n_relevant = sum(1 for f in posting_facts if f.get("is_relevant") is True)
     n_failed = sum(1 for f in posting_facts if f.get("is_relevant") is None)
     
-    # Count evidence quality
+    # Count relevance tiers
     relevant_facts = [f for f in posting_facts if f.get("is_relevant") is True]
+    n_core = sum(1 for f in relevant_facts if f.get("relevance_tier") == "core")
+    n_adjacent = sum(1 for f in relevant_facts if f.get("relevance_tier") == "adjacent")
+    
+    # Count evidence quality
     n_title_only = sum(1 for f in relevant_facts if f.get("evidence_quality") == "title_only")
     n_title_and_desc = sum(1 for f in relevant_facts if f.get("evidence_quality") == "title_and_description")
     
     merge_notes.append(
         f"Analysis complete: {n_analysed} postings analyzed, "
-        f"{n_relevant} relevant ({n_title_and_desc} with duties, {n_title_only} title only), "
+        f"{n_relevant} relevant ({n_core} core, {n_adjacent} adjacent; "
+        f"{n_title_and_desc} with duties, {n_title_only} title only), "
         f"{n_failed} failed"
     )
     
@@ -65,6 +70,8 @@ def merge_node(state: GraphState) -> dict:
                 "n_relevant": 0,
                 "n_analysed": n_analysed,
                 "n_failed": n_failed,
+                "n_core": 0,
+                "n_adjacent": 0,
                 "n_title_only": 0,
                 "n_title_and_description": 0,
                 "salary_stats": None,
@@ -133,6 +140,8 @@ def merge_node(state: GraphState) -> dict:
             "n_relevant": n_relevant,
             "n_analysed": n_analysed,
             "n_failed": n_failed,
+            "n_core": n_core,
+            "n_adjacent": n_adjacent,
             "n_title_only": n_title_only,
             "n_title_and_description": n_title_and_desc,
             "n_with_skills": n_with_skills,

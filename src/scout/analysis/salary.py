@@ -163,14 +163,20 @@ def compute_salary_stats(
     # Compute confidence based on n_disclosed
     pay_confidence = confidence_for(n_disclosed)
     
-    # Need at least 3 for meaningful statistics
-    if n_disclosed < 3:
+    # Compute min/max seen
+    min_seen = min(salaries) if salaries else None
+    max_seen = max(salaries) if salaries else None
+    
+    # Need at least 10 for meaningful percentile statistics
+    if n_disclosed < 10:
         return SalaryStats(
             currency=currency,
             period="annual",
             median=None,
             p25=None,
             p75=None,
+            min_seen=min_seen,
+            max_seen=max_seen,
             disclosure_share=disclosure_share,
             n_disclosed=n_disclosed,
             n_total=n_total,
@@ -182,13 +188,15 @@ def compute_salary_stats(
     filtered_salaries, n_outliers = _remove_outliers_iqr(salaries)
     
     # Recompute if we still have enough data after filtering
-    if len(filtered_salaries) < 3:
+    if len(filtered_salaries) < 10:
         return SalaryStats(
             currency=currency,
             period="annual",
             median=None,
             p25=None,
             p75=None,
+            min_seen=min_seen,
+            max_seen=max_seen,
             disclosure_share=disclosure_share,
             n_disclosed=n_disclosed,
             n_total=n_total,
@@ -208,6 +216,8 @@ def compute_salary_stats(
         median=median,
         p25=p25,
         p75=p75,
+        min_seen=min(filtered_salaries),
+        max_seen=max(filtered_salaries),
         disclosure_share=disclosure_share,
         n_disclosed=n_disclosed,
         n_total=n_total,

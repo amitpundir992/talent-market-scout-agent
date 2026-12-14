@@ -1,6 +1,7 @@
 """Fetch node: execute search plan using the Adzuna tool bound to the model."""
 
 import time
+from typing import Set, Tuple
 from langchain_core.messages import HumanMessage, AIMessage, ToolMessage
 from scout.state import GraphState
 from scout.tools.adzuna import search_jobs, merge_and_dedupe
@@ -24,6 +25,78 @@ For each query, call search_jobs for pages 1 through max_pages:
 Call the tool multiple times to cover all query × page combinations. After you've made all the calls needed to cover the plan, respond with "DONE"."""
 
 
+def _execute_search_call(
+    what: str,
+    where: str,
+    country: str,
+    page: int,
+    max_days_old: int | None,
+    fetch_notes: list[str],
+    max_retries: int = 3,
+) -> dict | None:
+    """
+    Execute a single search_jobs call with retry logic.
+    
+    Returns:
+        result dict on success, None on failure after retries
+    """
+    backoff_delays = [1, 2, 4]  # seconds
+    
+    for attempt in range(1, max_retries + 1):
+        try:
+            call_args = {
+                "what": what,
+                "where": where,
+                "country": country,
+                "page": page,
+            }
+            if max_days_old is not None:
+                call_args["max_days_old"] = max_days_old
+            
+            result = search_jobs.invoke(call_args)
+            
+            if "error" in result:
+                error_msg = result["error"]
+                # Check if it's a retryable error (429, timeout, 5xx)
+                is_retryable = any(
+                    code in error_msg.lower() 
+                    for code in ["429", "timeout", "500", "502", "503", "504"]
+                )
+                
+                if is_retryable and attempt < max_retries:
+                    backoff = backoff_delays[attempt - 1]
+                    fetch_notes.append(
+                        f"  ⚠️  Attempt {attempt} failed: {error_msg}, retrying in {backoff}s..."
+                    )
+                    time.sleep(backoff)
+                    continue
+                else:
+                    # Non-retryable or final attempt
+                    fetch_notes.append(
+                        f"  ❌ FAILED: {what}/{where}/page{page}: {error_msg}"
+                    )
+                    return None
+            else:
+                # Success
+                return result
+        
+        except Exception as e:
+            if attempt < max_retries:
+                backoff = backoff_delays[attempt - 1]
+                fetch_notes.append(
+                    f"  ⚠️  Attempt {attempt} exception: {str(e)}, retrying in {backoff}s..."
+                )
+                time.sleep(backoff)
+                continue
+            else:
+                fetch_notes.append(
+                    f"  ❌ FAILED: {what}/{where}/page{page}: Exception: {str(e)}"
+                )
+                return None
+    
+    return None
+
+
 def fetch_node(state: GraphState) -> dict:
     """
     Execute the search plan using the Adzuna tool bound to the model.
@@ -31,7 +104,9 @@ def fetch_node(state: GraphState) -> dict:
     The model receives the search plan and emits tool_calls for search_jobs.
     Python executes them with delay, cap, retries, and error handling.
     
-    If the model fails or emits zero tool calls, falls back to deterministic execution.
+    After model tool calls, enforces full coverage: any missing (query, page)
+    pairs from the plan are executed deterministically and recorded as
+    "coverage gap filled".
     
     Args:
         state: Current graph state with search_plan
@@ -51,7 +126,9 @@ def fetch_node(state: GraphState) -> dict:
     all_postings = []
     total_fetched = 0
     capped = False
-    fallback_used = False
+    
+    # Track which (query_idx, page) pairs have been executed
+    executed_coverage: Set[Tuple[int, int]] = set()
     
     try:
         # Bind the Adzuna tool to the model
@@ -78,15 +155,8 @@ def fetch_node(state: GraphState) -> dict:
             
             # Check if model wants to call tools
             if not response.tool_calls or len(response.tool_calls) == 0:
-                # No tool calls - check if we got anything yet
-                if round_num == 1:
-                    # First round with no tool calls = model failure, use fallback
-                    fetch_notes.append("⚠️  Model emitted zero tool calls, using deterministic fallback")
-                    fallback_used = True
-                    break
-                else:
-                    # Model is done
-                    break
+                # No tool calls - model is done or failed on first round
+                break
             
             # Execute each tool call
             for tool_call in response.tool_calls:
@@ -107,18 +177,34 @@ def fetch_node(state: GraphState) -> dict:
                     where = tool_args.get("where", "")
                     page = tool_args.get("page", 1)
                     
+                    # Find which query this matches (by what/where)
+                    query_idx = None
+                    for idx, q in enumerate(queries):
+                        if q["what"].lower() == what.lower() and q["where"].lower() == where.lower():
+                            query_idx = idx
+                            break
+                    
+                    # Record coverage if we can identify the query
+                    if query_idx is not None:
+                        executed_coverage.add((query_idx, page))
+                    
                     # Record the tool call
                     fetch_notes.append(f"🔧 Tool call: search_jobs(what='{what}', where='{where}', page={page})")
                     
-                    result = search_jobs.invoke(tool_args)
+                    result = _execute_search_call(
+                        what=what,
+                        where=where,
+                        country=country,
+                        page=page,
+                        max_days_old=max_days_old,
+                        fetch_notes=fetch_notes,
+                    )
                     
-                    if "error" in result:
-                        error_msg = f"❌ Tool call failed: {result['error']}"
-                        fetch_notes.append(error_msg)
-                        # Return error as ToolMessage
+                    if result is None:
+                        # Failure already logged in fetch_notes by _execute_search_call
                         messages.append(
                             ToolMessage(
-                                content=error_msg,
+                                content="❌ Call failed (see fetch_notes)",
                                 tool_call_id=tool_call.get("id", "unknown"),
                             )
                         )
@@ -154,68 +240,63 @@ def fetch_node(state: GraphState) -> dict:
         
     except Exception as e:
         # Model invocation failed
-        fetch_notes.append(f"⚠️  Model invocation failed: {str(e)}, using deterministic fallback")
-        fallback_used = True
+        fetch_notes.append(f"⚠️  Model invocation failed: {str(e)}")
     
-    # Fallback: deterministic execution if model failed or emitted zero tool calls
-    if fallback_used:
-        fetch_notes.append("📋 Executing plan deterministically...")
+    # Coverage enforcement: fill any gaps in the search plan
+    expected_coverage = {
+        (query_idx, page)
+        for query_idx in range(len(queries))
+        for page in range(1, max_pages + 1)
+    }
+    
+    missing_coverage = expected_coverage - executed_coverage
+    
+    if missing_coverage and not capped:
+        fetch_notes.append(
+            f"📋 Coverage gap detected: {len(missing_coverage)} of {len(expected_coverage)} calls missing, filling..."
+        )
         
-        for query_idx, query in enumerate(queries, 1):
-            what = query.get("what", "")
-            where = query.get("where", "")
-            
-            query_postings_count = 0
-            
-            for page in range(1, max_pages + 1):
-                # Check cap
-                if total_fetched >= MAX_POSTINGS:
-                    fetch_notes.append(f"⚠️  Reached MAX_POSTINGS cap ({MAX_POSTINGS}), stopping")
-                    capped = True
-                    break
-                
-                # Add delay
-                if total_fetched > 0:
-                    time.sleep(ADZUNA_FETCH_DELAY)
-                
-                # Make API call
-                try:
-                    call_args = {
-                        "what": what,
-                        "where": where,
-                        "country": country,
-                        "page": page,
-                    }
-                    if max_days_old is not None:
-                        call_args["max_days_old"] = max_days_old
-                    
-                    result = search_jobs.invoke(call_args)
-                    
-                    if "error" in result:
-                        error_msg = f"❌ Query {query_idx} '{what}' in '{where}' page {page}: {result['error']}"
-                        fetch_notes.append(error_msg)
-                    else:
-                        postings = result.get("results", [])
-                        count_available = result.get("count", 0)
-                        all_postings.extend(postings)
-                        total_fetched += len(postings)
-                        query_postings_count += len(postings)
-                        
-                        fetch_notes.append(
-                            f"✓ Query {query_idx}/{len(queries)} '{what}' in '{where}' page {page}: "
-                            f"fetched {len(postings)} postings ({count_available} total available)"
-                        )
-                
-                except Exception as e:
-                    error_msg = f"❌ Query {query_idx} '{what}' in '{where}' page {page}: Exception: {str(e)}"
-                    fetch_notes.append(error_msg)
-            
-            # Log per-query summary
-            if query_postings_count > 0:
-                fetch_notes.append(f"  → Query {query_idx} total: {query_postings_count} postings")
-            
-            if capped:
+        # Sort missing by (query_idx, page) for deterministic order
+        for query_idx, page in sorted(missing_coverage):
+            # Check cap
+            if total_fetched >= MAX_POSTINGS:
+                fetch_notes.append(f"⚠️  Reached MAX_POSTINGS cap ({MAX_POSTINGS}), stopping gap fill")
+                capped = True
                 break
+            
+            query = queries[query_idx]
+            what = query["what"]
+            where = query["where"]
+            
+            # Add delay
+            if total_fetched > 0:
+                time.sleep(ADZUNA_FETCH_DELAY)
+            
+            fetch_notes.append(
+                f"🔧 Coverage gap fill: search_jobs(what='{what}', where='{where}', page={page})"
+            )
+            
+            result = _execute_search_call(
+                what=what,
+                where=where,
+                country=country,
+                page=page,
+                max_days_old=max_days_old,
+                fetch_notes=fetch_notes,
+            )
+            
+            if result is not None:
+                postings = result.get("results", [])
+                count_available = result.get("count", 0)
+                all_postings.extend(postings)
+                total_fetched += len(postings)
+                
+                fetch_notes.append(
+                    f"  ✓ Fetched {len(postings)} postings ({count_available} total available)"
+                )
+                
+                # Mark this call as executed
+                executed_coverage.add((query_idx, page))
     
     # 3-layer deduplication
     unique_postings, dedupe_stats = merge_and_dedupe([], all_postings)
@@ -240,9 +321,11 @@ def fetch_node(state: GraphState) -> dict:
         fetch_notes.append(layer_details)
     
     # Summary
-    summary = f"Fetch complete: {len(unique_postings)} unique postings collected"
-    if fallback_used:
-        summary += " (deterministic fallback used)"
+    coverage_pct = len(executed_coverage) / len(expected_coverage) * 100 if expected_coverage else 100
+    summary = (
+        f"Fetch complete: {len(unique_postings)} unique postings collected "
+        f"(coverage: {len(executed_coverage)}/{len(expected_coverage)} = {coverage_pct:.0f}%)"
+    )
     if capped:
         summary += f" [capped at {MAX_POSTINGS}]"
     
