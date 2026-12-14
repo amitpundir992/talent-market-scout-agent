@@ -8,7 +8,7 @@ from langgraph.types import Command
 
 from scout.config import validate_config, LLM_PROVIDER, LLM_MODEL
 from scout.graph import build_graph
-from scout.llm import get_llm
+from scout.llm import get_llm, QuotaExhaustedError
 
 # Fix Windows console encoding for emoji
 if sys.platform == "win32":
@@ -166,6 +166,13 @@ def run_agent(request: str, thread_id: str | None = None, pre_answers: dict[str,
                     for note in node_output["run_notes"]:
                         safe_print(f"\n  📝 {note}")
                 
+                # Print RoleProfile details if this is the plan node
+                if node_name == "plan" and "role_profile" in node_output:
+                    profile = node_output["role_profile"]
+                    print(f"\n  RoleProfile:")
+                    print(f"    Core patterns ({len(profile.get('core_title_patterns', []))}): {', '.join(profile.get('core_title_patterns', [])[:5])}" + ("..." if len(profile.get('core_title_patterns', [])) > 5 else ""))
+                    print(f"    Exclude terms ({len(profile.get('exclude_title_terms', []))}): {', '.join(profile.get('exclude_title_terms', []))}")
+                
                 # Print fetch notes if present
                 if "fetch_notes" in node_output:
                     for note in node_output["fetch_notes"]:
@@ -231,6 +238,7 @@ def run_agent(request: str, thread_id: str | None = None, pre_answers: dict[str,
     print_section("EXECUTION COMPLETE")
     safe_print(f"\n✅ Agent run finished in {total_elapsed:.1f}s")
     print(f"   Postings collected: {len(state.get('postings', []))}")
+    print(f"   LLM calls made: {state.get('llm_calls', 0)}")
     
     # Print timing table
     print("\n" + "=" * 70)
@@ -260,6 +268,51 @@ def run_agent(request: str, thread_id: str | None = None, pre_answers: dict[str,
             print(f"   • {note}")
     
     return state
+
+
+def save_transcript(state: dict, output_dir: str = ".") -> str:
+    """
+    Save a transcript of questions and answers to transcript.md.
+    
+    Args:
+        state: Final graph state
+        output_dir: Output directory for the transcript
+    
+    Returns:
+        Path to saved transcript file
+    """
+    import os
+    from pathlib import Path
+    
+    # Create output directory if it doesn't exist
+    Path(output_dir).mkdir(parents=True, exist_ok=True)
+    
+    transcript_path = os.path.join(output_dir, "transcript.md")
+    
+    parsed_request = state.get("parsed_request", {})
+    answers = state.get("answers", {})
+    
+    # Get questions from run_notes in the brief
+    brief = state.get("brief", {})
+    run_notes = brief.get("run_notes", {}) if isinstance(brief, dict) else {}
+    questions_asked = run_notes.get("questions_asked", [])
+    
+    with open(transcript_path, 'w', encoding='utf-8') as f:
+        f.write("# Clarification Transcript\n\n")
+        f.write(f"**Request**: {state.get('raw_request', 'N/A')}\n\n")
+        
+        if questions_asked and answers:
+            f.write("## Questions Asked\n\n")
+            for i, question in enumerate(questions_asked, 1):
+                f.write(f"{i}. {question}\n")
+            
+            f.write("\n## Answers Given\n\n")
+            for idx in sorted(answers.keys(), key=lambda x: int(x) if x.isdigit() else 0):
+                f.write(f"{idx}. {answers[idx]}\n")
+        else:
+            f.write("No clarification needed.\n")
+    
+    return transcript_path
 
 
 def main() -> None:
@@ -301,6 +354,12 @@ def main() -> None:
         type=str,
         default=None,
         help="Thread ID for conversation (default: generate fresh uuid4)"
+    )
+    parser.add_argument(
+        "--out-dir",
+        type=str,
+        metavar="DIR",
+        help="Output directory for brief.json, brief.md, and transcript.md"
     )
     
     args = parser.parse_args()
@@ -353,8 +412,29 @@ def main() -> None:
     try:
         final_state = run_agent(request, thread_id=thread_id, pre_answers=pre_answers)
         
-        # Save results if requested
-        if args.save:
+        # Save results if --out-dir is provided
+        if args.out_dir:
+            import os
+            from pathlib import Path
+            
+            # Create output directory
+            Path(args.out_dir).mkdir(parents=True, exist_ok=True)
+            
+            # Save brief files if brief exists
+            if "brief" in final_state and final_state["brief"]:
+                from scout.nodes.brief import save_brief
+                paths = save_brief(final_state["brief"], output_dir=args.out_dir)
+                
+                safe_print(f"\n✅ Files saved to {args.out_dir}:")
+                safe_print(f"   {os.path.basename(paths['json'])}")
+                safe_print(f"   {os.path.basename(paths['markdown'])}")
+            
+            # Save transcript
+            transcript_path = save_transcript(final_state, output_dir=args.out_dir)
+            safe_print(f"   {os.path.basename(transcript_path)}")
+            
+        # Legacy --save option (for full state)
+        elif args.save:
             # Save brief files if brief exists
             if "brief" in final_state and final_state["brief"]:
                 from scout.nodes.brief import save_brief
@@ -405,7 +485,26 @@ def main() -> None:
     except KeyboardInterrupt:
         safe_print("\n\n⚠️  Interrupted by user.")
         sys.exit(0)
+    except QuotaExhaustedError as e:
+        safe_print(f"\n❌ LLM quota exhausted: switch key/provider")
+        safe_print(f"   Details: {str(e)[:200]}")
+        sys.exit(2)
     except Exception as e:
+        # Check if this is a quota exhaustion error from any provider
+        error_str = str(e).lower()
+        error_type = type(e).__name__.lower()
+        is_quota_error = (
+            ("429" in error_str or "resource_exhausted" in error_str) and
+            ("quota" in error_str or "per day" in error_str or "daily" in error_str)
+        ) or (
+            "ratelimiterror" in error_type and "quota" in error_str
+        )
+        
+        if is_quota_error:
+            safe_print(f"\n❌ LLM quota exhausted: switch key/provider")
+            safe_print(f"   Details: {str(e)[:200]}")
+            sys.exit(2)
+        
         safe_print(f"\n❌ Error: {e}")
         import traceback
         traceback.print_exc()

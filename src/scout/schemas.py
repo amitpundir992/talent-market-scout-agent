@@ -71,6 +71,21 @@ class SearchPlan(BaseModel):
     )
 
 
+class RoleProfile(BaseModel):
+    """Role-specific patterns for deterministic title classification."""
+    
+    core_title_patterns: list[str] = Field(
+        description="List of strings that mean the same job (e.g., for 'Data Analyst': ['data analyst', 'bi analyst', 'business intelligence analyst']). Used for substring match on lowercased normalized title."
+    )
+    exclude_title_terms: list[str] = Field(
+        description="Terms that signal a DIFFERENT function (e.g., for 'Data Analyst': ['engineer', 'scientist', 'clinical', 'gis']). Checked before core patterns."
+    )
+    role_definition: str = Field(
+        max_length=200,
+        description="One-line definition of this role for LLM classification of borderline cases"
+    )
+
+
 # ============================================================================
 # Analysis
 # ============================================================================
@@ -199,7 +214,7 @@ class Recommendations(BaseModel):
 class HiringOutlook(BaseModel):
     """Overall hiring outlook assessment."""
     
-    verdict: Literal["Favourable", "Competitive", "Hard to fill"] = Field(
+    verdict: Literal["Favourable", "Competitive", "Hard to fill", "Insufficient data"] = Field(
         description="Market difficulty assessment"
     )
     one_line_reason: str = Field(

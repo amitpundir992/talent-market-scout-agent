@@ -1,189 +1,184 @@
 # Talent Market Scout Agent
 
-> Human-in-the-loop LangGraph agent that turns a hiring request into an evidence-backed talent market brief.
-
-## Overview
-
-This agent uses LangGraph and LangChain to research the talent market for a given role and location. It:
-
-1. **Parses** your hiring request (role, location, seniority, etc.)
-2. **Asks clarifying questions** if needed (human-in-the-loop via `interrupt()`)
-3. **Fetches real job postings** from the Adzuna API
-4. **Analyzes** the data (demand, compensation, skills)
-5. **Generates** a structured market brief (JSON + Markdown)
-
-Built for a take-home assessment, emphasizing:
-- **Typed, readable code** with comments
-- **Structured output** via Pydantic (no free-text parsing)
-- **Deterministic statistics** (Python computes all numbers; LLM only writes narrative)
-- **Graceful error handling** (rate limits, retries, backoff)
-
----
-
-## Setup
-
-### Prerequisites
-
-- Python 3.10+
-- API keys:
-  - [Adzuna API](https://developer.adzuna.com) (free, get `app_id` + `app_key`)
-  - LLM provider: [Anthropic](https://console.anthropic.com), [OpenAI](https://platform.openai.com), or [Google](https://ai.google.dev)
-
-### Installation
-
-1. **Clone and navigate**:
-   ```powershell
-   git clone <your-repo-url>
-   cd talent-market-scout-agent
-   ```
-
-2. **Create virtual environment**:
-   ```powershell
-   python -m venv .venv
-   .\.venv\Scripts\Activate.ps1
-   ```
-
-3. **Install dependencies**:
-   ```powershell
-   pip install -e .
-   ```
-
-4. **Configure environment**:
-   ```powershell
-   cp .env.example .env
-   # Edit .env with your API keys
-   ```
-
----
-
-## Usage
-
-### CLI
-
-```powershell
-python -m scout.cli "Data Analyst, Bangalore"
-```
-
-The agent will:
-- Parse the request
-- Ask clarifying questions if needed (you answer in the terminal)
-- Fetch job postings
-- Display results
-
-### Example
-
-```powershell
-python -m scout.cli "Engineer, Texas"
-```
-
-**Output (Phase 1)**:
-- Parsed request
-- Clarifying questions (if ambiguous)
-- Job postings fetched (count, titles, locations)
-
----
-
-## Project Status
-
-### ✅ Phase 1 Complete (Day 1)
-- [x] Typed `GraphState` with all fields
-- [x] `config.py` for environment variables
-- [x] Adzuna tool with retry/backoff/deduplication
-- [x] Nodes: `intake`, `clarify` (with `interrupt()`), `plan`, `fetch`
-- [x] Graph with conditional routing (clarify vs skip)
-- [x] CLI with interrupt handling and resume
-
-### 🚧 Phase 2 (Day 2)
-- [ ] Salary normalization and stats (`analysis/salary.py`)
-- [ ] Skill counting with aliases (`analysis/skills.py`)
-- [ ] Per-posting LLM analysis (`nodes/analyse.py`)
-- [ ] Batch analysis with Send API (>200 postings)
-- [ ] Conditional edge: enough postings vs broaden search
-- [ ] `nodes/broaden.py` with retry logic (max 2 attempts)
-- [ ] `nodes/brief.py` with structured Brief output
-- [ ] Confidence threshold logic (`analysis/confidence.py`)
-
-### 📋 Phase 3 (Day 3)
-- [ ] Edge case handling (zero results, all salaries missing, etc.)
-- [ ] Unit tests (`tests/`)
-- [ ] Sample runs with transcripts (`samples/`)
-- [ ] Optional Streamlit UI (`app/ui.py`)
-- [ ] Final documentation (`docs/WRITEUP.md`)
-
----
+An AI-powered hiring market research agent built with LangGraph that analyzes job postings to generate comprehensive market briefs. It handles ambiguous requests through human-in-the-loop clarification, searches job boards, analyzes postings with LLM-powered relevance filtering, and produces executive summaries with salary insights, demand metrics, and skill analysis.
 
 ## Architecture
 
 ```mermaid
 graph TD
-    START --> intake[Intake: Parse Request]
-    intake --> clarify{Needs Clarification?}
-    clarify -->|Yes| clarify_node[Clarify: Ask Questions]
-    clarify -->|No| plan[Plan: Create Search Plan]
-    clarify_node --> plan
-    plan --> fetch[Fetch: Call Adzuna API]
-    fetch --> enough{Enough Postings?}
-    enough -->|Yes| analyse[Analyse: Extract Facts]
-    enough -->|No, retry < 2| broaden[Broaden: Expand Search]
-    broaden --> fetch
-    enough -->|No, retry = 2| analyse
-    analyse --> brief[Brief: Generate Report]
-    brief --> END
+    Start([Start]) --> Intake[intake: Parse request]
+    Intake --> Clarify[clarify: Check clarity]
+    
+    Clarify -->|is_clear=True| Plan[plan: Generate SearchPlan + RoleProfile]
+    Clarify -->|is_clear=False| Interrupt{Interrupt for answers}
+    Interrupt --> Plan
+    
+    Plan --> Fetch[fetch: Execute searches with tool calling]
+    Fetch --> Analyse[analyse: Batch LLM relevance + facts]
+    Analyse --> Enough{n_relevant >= 15?}
+    
+    Enough -->|Yes| Merge[merge: Aggregate analysis]
+    Enough -->|No, retry < 2| Plan
+    Enough -->|No, retry >= 2| Merge
+    
+    Merge --> Brief[brief: Generate market brief]
+    Brief --> End([End])
+    
+    style Interrupt fill:#ffe6e6
+    style Enough fill:#fff4e6
 ```
 
-*(Phase 1 ends at Fetch; Phase 2 completes the full flow)*
+## What It Does
 
----
+1. **Parses** ambiguous hiring requests (e.g., "Engineer, Texas")
+2. **Clarifies** via human-in-the-loop interrupt if needed (domain, location, seniority)
+3. **Plans** search queries and builds a RoleProfile with core title patterns and exclude terms
+4. **Fetches** job postings from Adzuna API (with LLM tool calling + deterministic coverage gap fill)
+5. **Analyzes** postings in batches using title-based rules (core/exclude) + LLM judgment for borderline cases
+6. **Generates** a market brief with:
+   - Demand metrics (n_core, n_adjacent, 7-day recency)
+   - Salary insights (percentiles when n_disclosed ≥ 10, else min/max or insufficient)
+   - Top skills extracted from descriptions
+   - Hiring outlook (Favourable, Competitive, Hard to fill)
 
-## Configuration
+## Setup
 
-### Thresholds (see `config.py`)
+### Requirements
+- **Python**: 3.11+
+- **Dependencies**: Install with:
+  ```bash
+  pip install -e .
+  ```
 
-- **High confidence**: ≥30 postings
-- **Medium confidence**: 10-29 postings
-- **Low confidence**: <10 postings
-- **Min postings before broadening**: 10
-- **Max broadening retries**: 2
-- **Batch size for analysis**: 50 postings
-- **Batch threshold for Send API**: >200 postings
+### Configuration
+1. Copy `.env.example` to `.env`
+2. Add your API keys:
+   - **Adzuna**: Get keys from [https://developer.adzuna.com/](https://developer.adzuna.com/)
+   - **LLM Provider**: Set `LLM_PROVIDER` (google/anthropic/openai) and the corresponding API key
 
-### Currency Conversion
+Example `.env`:
+```env
+ADZUNA_APP_ID=your_app_id_here
+ADZUNA_APP_KEY=your_app_key_here
 
-Approximate rates (hardcoded in `config.py`):
-- USD: 1.0
-- INR: 0.012
-- EUR: 1.10
-- GBP: 1.27
+LLM_PROVIDER=google
+GOOGLE_API_KEY=your_google_api_key_here
+LLM_MODEL=gemini-2.0-flash-exp
+```
 
-*(Production should use a live exchange rate API)*
+## Usage
 
----
+### Basic Run (Clear Request)
+```bash
+python -m scout.cli "Data Analyst, Bangalore"
+```
 
-## Known Limitations (Phase 1)
+If the request is clear, the agent proceeds directly to search.
 
-- No salary analysis yet (Phase 2)
-- No skill extraction yet (Phase 2)
-- No broadening logic yet (Phase 2)
-- No final brief output yet (Phase 2)
-- Interrupt/resume tested in CLI only (Streamlit UI in Phase 3)
+### Ambiguous Request (Pre-supplied Answers)
+```bash
+python -m scout.cli "Engineer, Texas" --answers-file answers.json
+```
 
----
+**answers.json** (list or object):
+```json
+["Software Engineer", "Austin", "Senior"]
+```
 
-## Development
+or
 
-### Run tests (Phase 3):
-```powershell
+```json
+{
+  "1": "Software Engineer",
+  "2": "Austin",
+  "3": "Senior"
+}
+```
+
+### Save Output to Directory
+```bash
+python -m scout.cli "Data Analyst, Bangalore" --out-dir output/
+```
+
+Saves:
+- `brief.json` - Structured market brief
+- `brief.md` - Markdown report
+- `transcript.md` - Questions asked and answers given (or "No clarification needed")
+
+## Typed State
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `raw_request` | str | Original user request |
+| `parsed_request` | dict | Structured fields: role, location, country, currency |
+| `needs_clarification` | bool | True if request is ambiguous |
+| `questions` | list[str] | Clarifying questions (max 3) |
+| `answers` | dict[str, str] | User answers by question index |
+| `search_plan` | dict | LLM-generated queries, max_pages |
+| `role_profile` | dict | core_title_patterns, exclude_title_terms, role_definition |
+| `postings` | list[dict] | Fetched job postings |
+| `posting_facts` | list[dict] | Analyzed facts per posting (relevance, title, seniority, skills) |
+| `analysis` | dict | Aggregated stats: n_core, n_adjacent, salary_stats, skill_counts |
+| `brief` | dict | Final market brief |
+| `run_notes` | list[str] | Log messages from each node |
+| `fetch_notes` | list[str] | Fetch-specific logs |
+| `thin_data` | bool | True if n_relevant < 15 (triggers retry) |
+| `retry_count` | int | Search broadening attempts |
+| `llm_calls` | int | Total LLM API calls made |
+
+## Confidence Thresholds
+
+Insight confidence is based on sample size (n_postings):
+
+| Confidence | n_postings | Rationale |
+|------------|------------|-----------|
+| **High** | ≥ 30 | Large enough for stable market signal |
+| **Medium** | 10-29 | Directional signal, some variance |
+| **Low** | < 10 | Noisy, unreliable |
+
+Salary transparency insights always use **Low** confidence (disclosure is behavior, not demand).
+
+## Salary Rules
+
+- **Percentiles (P25-P75)**: Only when `n_disclosed ≥ 10` (sufficient data)
+- **Min-Max range**: When `3 ≤ n_disclosed < 10` (limited data)
+- **Insufficient**: When `n_disclosed < 3`
+
+This prevents reporting unreliable percentiles from tiny samples.
+
+## Known Limitations
+
+1. **500-char description truncation**: Adzuna descriptions are truncated to reduce LLM costs, so skill extraction is a lower bound.
+2. **LLM variance**: Adjacent role counts vary between runs (~±20%) due to model non-determinism.
+3. **Adzuna salary sparsity**: In India, only ~4% of postings disclose salary (vs ~15-25% in US/UK).
+4. **Sequential batches**: Analyze node runs sequentially (not parallel) to stay within free-tier rate limits.
+5. **No Send fan-out**: Fetch and analyse are single-threaded; could parallelize with LangGraph Send.
+6. **Title-based relevance**: Postings are judged by normalized title + LLM for borderline cases. Full-text semantic search not implemented.
+7. **No web UI**: CLI only (Streamlit UI planned).
+
+## Running Tests
+
+Run the full test suite:
+```bash
 pytest
 ```
 
-### Format code:
-```powershell
-black src/ tests/
-ruff check src/ tests/
+Quick run (no verbose output):
+```bash
+pytest -q
 ```
 
----
+Run specific test file:
+```bash
+pytest tests/test_quota_detection.py -v
+```
+
+## Examples
+
+See `samples/` for example outputs:
+- **run1_clear_data-analyst-bangalore/**: Clear request, no clarification
+- **run2_ambiguous_engineer-texas/**: Ambiguous request, 3 questions asked
 
 ## License
 
-None (assessment project)
+MIT

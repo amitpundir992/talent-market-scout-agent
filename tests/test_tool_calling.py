@@ -6,7 +6,7 @@ from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.tools import tool
 
 from scout.graph import build_graph
-from scout.schemas import ParsedRequest, ClarifyDecision, SearchPlan, SearchQuery
+from scout.schemas import ParsedRequest, ClarifyDecision, SearchPlan, SearchQuery, RoleProfile
 
 
 # ============================================================================
@@ -33,6 +33,21 @@ MOCK_SEARCH_PLAN = SearchPlan(
     ],
     max_pages=2,
     reasoning="Searching for Data Analyst roles in Bangalore",
+)
+
+MOCK_ROLE_PROFILE = RoleProfile(
+    core_title_patterns=[
+        "Data Analyst",
+        "Senior Data Analyst",
+        "BI Analyst",
+        "Business Intelligence Analyst",
+    ],
+    exclude_title_terms=[
+        "engineer",
+        "scientist",
+        "clinical",
+    ],
+    role_definition="Data analysts analyze data and provide insights for business decisions.",
 )
 
 MOCK_ADZUNA_RESULTS = {
@@ -64,11 +79,12 @@ def set_fetch_delay_zero():
 
 @pytest.fixture
 def mock_llm_nodes():
-    """Mock LLM for intake, clarify, and plan nodes."""
+    """Mock LLM for intake, clarify, plan, analyse, and brief nodes."""
     with patch("scout.nodes.intake.get_structured_llm") as mock_intake, \
          patch("scout.nodes.clarify.get_structured_llm") as mock_clarify, \
          patch("scout.nodes.plan.get_structured_llm") as mock_plan, \
-         patch("scout.nodes.analyse.invoke_structured_llm") as mock_analyse_invoke:
+         patch("scout.nodes.analyse.invoke_structured_llm") as mock_analyse_invoke, \
+         patch("scout.nodes.brief.invoke_structured_llm") as mock_brief_invoke:
         
         # Mock intake
         intake_mock = Mock()
@@ -82,7 +98,9 @@ def mock_llm_nodes():
         
         # Mock plan
         plan_mock = Mock()
-        plan_mock.invoke.return_value = MOCK_SEARCH_PLAN
+        from itertools import cycle
+        plan_responses = cycle([MOCK_SEARCH_PLAN, MOCK_ROLE_PROFILE])
+        plan_mock.invoke.side_effect = lambda *args, **kwargs: next(plan_responses)
         mock_plan.return_value = (plan_mock, None)
         
         # Mock analyse node's invoke_structured_llm
@@ -103,6 +121,40 @@ def mock_llm_nodes():
             return BatchFacts(facts=facts), None
         
         mock_analyse_invoke.side_effect = mock_analyse_invoke_fn
+        
+        # Mock brief node's invoke_structured_llm
+        def mock_brief_invoke_fn(llm, prompt, fallback_llm=None, max_retries=2):
+            from scout.schemas import Brief, Insight, Recommendations, HiringOutlook, RunNotes
+            brief = Brief(
+                summary="Mock market brief for Data Analyst in Bangalore",
+                insights=[
+                    Insight(
+                        statement="High demand for Data Analysts",
+                        confidence="High",
+                        n_postings=35,
+                        evidence="Based on 35 relevant postings"
+                    )
+                ],
+                recommendations=Recommendations(
+                    job_title="Data Analyst",
+                    salary_band="Limited pay data",
+                    top_skills=["SQL", "Python"]
+                ),
+                hiring_outlook=HiringOutlook(
+                    verdict="Competitive",
+                    one_line_reason="Moderate demand with 35 postings"
+                ),
+                run_notes=RunNotes(
+                    questions_asked=[],
+                    answers_given={},
+                    postings_analyzed=35,
+                    assumptions=[],
+                    fetch_issues=[]
+                )
+            )
+            return brief, None
+        
+        mock_brief_invoke.side_effect = mock_brief_invoke_fn
         
         yield
 
@@ -203,10 +255,10 @@ def test_fallback_when_model_emits_zero_tool_calls(mock_llm_nodes, mock_adzuna):
             "raw_request": "Data Analyst, Bangalore",
         }, config)
         
-        # Verify fallback was used
+        # Verify coverage gap fill was used (the deterministic fallback)
         fetch_notes = result.get("fetch_notes", [])
-        fallback_notes = [note for note in fetch_notes if "fallback" in note.lower()]
-        assert len(fallback_notes) > 0, f"Should have used fallback, got notes: {fetch_notes}"
+        gap_fill_notes = [note for note in fetch_notes if "coverage gap" in note.lower() or "gap fill" in note.lower()]
+        assert len(gap_fill_notes) > 0, f"Should have used coverage gap fill, got {len(fetch_notes)} notes"
         
         # Verify deterministic execution happened
         assert mock_adzuna.invoke.call_count > 0, "Should have called search_jobs via fallback"
@@ -235,10 +287,10 @@ def test_fallback_when_model_raises_exception(mock_llm_nodes, mock_adzuna):
             "raw_request": "Data Analyst, Bangalore",
         }, config)
         
-        # Verify fallback was used
+        # Verify coverage gap fill was used after exception
         fetch_notes = result.get("fetch_notes", [])
-        fallback_notes = [note for note in fetch_notes if "fallback" in note.lower()]
-        assert len(fallback_notes) > 0, "Should have used fallback after exception"
+        gap_fill_notes = [note for note in fetch_notes if "coverage gap" in note.lower() or "gap fill" in note.lower()]
+        assert len(gap_fill_notes) > 0, "Should have used coverage gap fill after exception"
         
         # Verify we still got results
         postings = result.get("postings", [])

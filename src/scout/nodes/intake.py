@@ -36,4 +36,5 @@ def intake_node(state: GraphState) -> dict:
         "posting_facts": [],  # Initialize empty
         "fetch_notes": [],  # Initialize empty
         "answers": {},  # Initialize empty
+        "llm_calls": 1,  # 1 call to parse request
     }

@@ -33,6 +33,7 @@ def analyse_node(state: GraphState) -> dict:
     """
     postings = state.get("postings", [])
     parsed_request = state["parsed_request"]
+    role_profile = state["role_profile"]
     
     role = parsed_request.get("role", "")
     seniority = parsed_request.get("seniority")
@@ -57,6 +58,7 @@ def analyse_node(state: GraphState) -> dict:
         result = analyse_batch(
             batch=batch,
             request=parsed_request,
+            role_profile=role_profile,
             batch_index=batch_idx,
             total_batches=len(batches),
         )
@@ -88,12 +90,14 @@ def analyse_node(state: GraphState) -> dict:
     return {
         "posting_facts": all_facts,
         "run_notes": all_notes,
+        "llm_calls": len(batches),  # 1 LLM call per batch
     }
 
 
 def analyse_batch(
     batch: list[dict],
     request: dict,
+    role_profile: dict,
     batch_index: int,
     total_batches: int,
 ) -> dict:
@@ -105,6 +109,7 @@ def analyse_batch(
     Args:
         batch: List of posting dicts
         request: Parsed request with role, seniority
+        role_profile: RoleProfile dict with core_title_patterns, exclude_title_terms, role_definition
         batch_index: 0-indexed batch number
         total_batches: Total number of batches
     
@@ -115,36 +120,27 @@ def analyse_batch(
     role = request.get("role", "")
     seniority = request.get("seniority")
     
+    # Extract patterns from role_profile
+    core_patterns = role_profile.get("core_title_patterns", [])
+    exclude_terms = role_profile.get("exclude_title_terms", [])
+    role_definition = role_profile.get("role_definition", "")
+    
     batch_notes = []
     
-    # Build prompt
-    # Remind the model that descriptions are truncated to 500 chars
+    # Build prompt using role_profile
     prompt = f"""You are analyzing job postings for relevance and extracting key facts.
 
 Target Role: {role}
 Target Seniority: {seniority or "any"}
 
+{role_definition}
+
 You will receive {len(batch)} job postings. For each one:
 
 1. **is_relevant**: Decide from the TITLE first, then check description if needed.
    
-   STEP 1 - Check the title:
-   - If the normalized title is a data-analyst-family title, it is RELEVANT:
-     * Data Analyst, Senior/Sr/Junior/Lead Data Analyst
-     * BI Analyst, Business Intelligence Analyst
-     * Reporting Analyst, Insights Analyst, Analytics Analyst
-   - Even if the description is only company overview or boilerplate, the title makes it relevant.
-   
-   STEP 2 - Exclude only if title or visible duties show a DIFFERENT function:
-   - Salesforce/CRM Analyst (CRM admin, not data analysis)
-   - GIS Analyst (geographic mapping)
-   - ServiceNow/ITSM Analyst (IT service management)
-   - Procurement/Supply Chain Analyst
-   - HR Systems Analyst (Workday/HR admin)
-   - Clinical Data Analyst/Manager (pharma trials)
-   - Data Engineer (pipeline building)
-   - Data Scientist (ML/modeling)
-   - Risk/Compliance Business Analyst
+   Use the target role definition above to judge relevance.
+   Even if the description is only company overview or boilerplate, judge by the title.
    
    A missing or uninformative description is NEVER a reason to exclude.
    
@@ -246,33 +242,17 @@ Postings (batch {batch_index + 1}/{total_batches}):
             fact = facts_by_id[posting_id]
             fact_dict = fact.model_dump()
             
-            # Deterministic title-based rules
+            # Deterministic title-based rules using role_profile patterns
             normalized_title = fact_dict.get("normalized_title", "").lower()
             
-            # CORE titles (force relevant=True)
-            core_patterns = [
-                "data analyst",
-                "senior data analyst", "sr data analyst", "sr. data analyst",
-                "lead data analyst", "junior data analyst", "associate data analyst",
-                "bi analyst", "business intelligence analyst",
-                "reporting analyst", "insights analyst", "analytics analyst"
-            ]
-            
-            # EXCLUDE terms (force relevant=False)
-            exclude_terms = [
-                "engineer", "developer", "scientist", "science",
-                "clinical", "gis", "procurement", "governance", "compliance",
-                "risk", "salesforce", "servicenow", "workday", "product manager"
-            ]
-            
-            is_core = any(pattern in normalized_title for pattern in core_patterns)
-            has_exclude = any(term in normalized_title for term in exclude_terms)
+            is_core = any(pattern.lower() in normalized_title for pattern in core_patterns)
+            has_exclude = any(term.lower() in normalized_title for term in exclude_terms)
             
             if has_exclude:
                 # Rule: EXCLUDE
                 fact_dict["is_relevant"] = False
                 if not fact_dict.get("relevance_reason"):
-                    fact_dict["relevance_reason"] = "Title contains excluded term (not data analysis)"
+                    fact_dict["relevance_reason"] = f"Title excluded by role profile"
                 fact_dict["relevance_source"] = "rule_exclude"
                 fact_dict["relevance_tier"] = None
                 n_rule_exclude += 1
@@ -280,7 +260,7 @@ Postings (batch {batch_index + 1}/{total_batches}):
                 # Rule: CORE (force relevant)
                 fact_dict["is_relevant"] = True
                 if not fact_dict.get("relevance_reason"):
-                    fact_dict["relevance_reason"] = "Core data analyst title"
+                    fact_dict["relevance_reason"] = f"Core {role} title"
                 fact_dict["relevance_source"] = "rule_core"
                 fact_dict["relevance_tier"] = "core"
                 n_rule_core += 1

@@ -31,6 +31,7 @@ def merge_node(state: GraphState) -> dict:
     posting_facts = state.get("posting_facts", [])
     parsed_request = state["parsed_request"]
     postings = state.get("postings", [])
+    thin_data = state.get("thin_data", False)
     
     currency = parsed_request.get("currency", "USD")
     
@@ -56,6 +57,9 @@ def merge_node(state: GraphState) -> dict:
         f"{n_title_and_desc} with duties, {n_title_only} title only), "
         f"{n_failed} failed"
     )
+    
+    if thin_data:
+        merge_notes.append("⚠️  Thin data: zero relevant postings found after first analysis cycle")
     
     if n_failed > 0:
         merge_notes.append(f"⚠️  {n_failed} postings failed analysis (LLM errors or omissions)")

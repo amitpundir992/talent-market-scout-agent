@@ -24,6 +24,11 @@ logger = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
 
 
+class QuotaExhaustedError(Exception):
+    """Raised when daily API quota is exhausted (429 with quota/per day message)."""
+    pass
+
+
 def get_llm(temperature: float = 0.0, **kwargs: Any) -> BaseChatModel:
     """
     Get the configured LLM instance.
@@ -201,6 +206,26 @@ def invoke_structured_llm(
         except Exception as e:
             # Check for rate limit or server errors
             error_str = str(e).lower()
+            error_type = type(e).__name__.lower()
+            
+            # Check for daily quota exhaustion (immediate failure, no retries)
+            # Google: "RESOURCE_EXHAUSTED" with quota or "per day limit exceeded"
+            # Anthropic/OpenAI: 429 with "quota" or "daily"
+            is_daily_quota = (
+                (
+                    "429" in error_str and 
+                    ("quota" in error_str or "per day" in error_str or "daily" in error_str)
+                ) or (
+                    "resource_exhausted" in error_str and "quota" in error_str
+                ) or (
+                    "ratelimiterror" in error_type and "quota" in error_str
+                )
+            )
+            
+            if is_daily_quota:
+                logger.error(f"Daily quota exhausted: {e}")
+                raise QuotaExhaustedError(f"Daily API quota exhausted. {str(e)[:200]}")
+            
             is_rate_limit = "429" in error_str or "rate limit" in error_str
             is_server_error = any(code in error_str for code in ["500", "502", "503", "504"])
             is_timeout = "timeout" in error_str or "timed out" in error_str

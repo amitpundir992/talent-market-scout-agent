@@ -93,3 +93,13 @@ VERIFICATION*
 INVESTIGATION*
 run_*.ps1
 /test_*.py
+
+answers*.json
+*_answers.json
+STATUS.md
+test_results.txt
+
+answers*.json
+*_answers.json
+STATUS.md
+test_results.txt

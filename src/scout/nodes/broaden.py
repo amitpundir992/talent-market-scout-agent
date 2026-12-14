@@ -36,18 +36,32 @@ def broaden_node(state: GraphState) -> dict:
     2. Widen max_days_old (30 → 60 → 90)
     3. Drop seniority filter from parsed_request
     
+    If retry_count == 0 and n_relevant == 0, broaden once and set thin_data=True
+    to signal that we should stop after the next analysis cycle.
+    
     Args:
-        state: Current graph state with parsed_request, search_plan, retry_count
+        state: Current graph state with parsed_request, search_plan, retry_count, posting_facts
     
     Returns:
-        Updates: retry_count, search_plan, parsed_request (if seniority dropped), run_notes
+        Updates: retry_count, search_plan, parsed_request (if seniority dropped), 
+                 thin_data (if n_relevant==0 on first retry), run_notes
     """
     retry_count = state.get("retry_count", 0)
     parsed_request = state["parsed_request"]
     search_plan = state["search_plan"]
+    posting_facts = state.get("posting_facts", [])
     
     new_retry_count = retry_count + 1
     broaden_notes = []
+    updates = {}
+    
+    # Check if we have zero relevant postings after first analysis
+    n_relevant = sum(1 for f in posting_facts if f.get("is_relevant") is True)
+    
+    if retry_count == 0 and n_relevant == 0:
+        # Zero relevant after first analysis - broaden once and mark as thin data
+        broaden_notes.append(f"⚠️  Zero relevant postings found. Will broaden once and mark as thin data.")
+        updates["thin_data"] = True
     
     role = parsed_request.get("role", "").lower()
     seniority = parsed_request.get("seniority")
@@ -113,9 +127,11 @@ def broaden_node(state: GraphState) -> dict:
         broaden_notes.append("  ⚠️  No further relaxations available, will proceed with thin data")
         logger.warning("No further broadening possible after 2 retries")
     
-    return {
+    updates.update({
         "retry_count": new_retry_count,
         "search_plan": search_plan,
         "parsed_request": parsed_request,
         "run_notes": broaden_notes,
-    }
+    })
+    
+    return updates

@@ -43,6 +43,7 @@ def clarify_node(state: GraphState) -> dict:
             "needs_clarification": False,
             "questions": [],
             "run_notes": [f"Request is clear: {decision.reasoning}"],
+            "llm_calls": 1,  # 1 call to check clarity
         }
     
     # Clarification needed - interrupt and wait for user
@@ -66,4 +67,5 @@ def clarify_node(state: GraphState) -> dict:
         "run_notes": [
             f"Clarification complete. Received {len(answers)} answer(s)." if answers else "No answers provided."
         ],
+        "llm_calls": 1,  # 1 call to check clarity
     }

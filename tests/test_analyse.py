@@ -13,6 +13,23 @@ from scout.schemas import BatchFacts, PostingFacts
 from scout.config import ANALYSE_BATCH_SIZE
 
 
+# Default role profile for testing
+DEFAULT_TEST_ROLE_PROFILE = {
+    "core_title_patterns": [
+        "data analyst",
+        "senior data analyst", "sr data analyst",
+        "lead data analyst", "junior data analyst",
+        "bi analyst", "business intelligence analyst",
+        "reporting analyst", "insights analyst"
+    ],
+    "exclude_title_terms": [
+        "engineer", "developer", "scientist",
+        "clinical", "gis", "procurement"
+    ],
+    "role_definition": "Data analysts analyze data and present insights."
+}
+
+
 class TestAnalyseBatching:
     """Test that batching works correctly."""
     
@@ -94,7 +111,7 @@ class TestTitleFirstRelevance:
                     None
                 )
                 
-                result = analyse_batch(batch, request, batch_index=0, total_batches=1)
+                result = analyse_batch(batch, request, DEFAULT_TEST_ROLE_PROFILE, batch_index=0, total_batches=1)
                 
                 facts = result["posting_facts"]
                 assert len(facts) == 1
@@ -133,7 +150,7 @@ class TestTitleFirstRelevance:
                     None
                 )
                 
-                result = analyse_batch(batch, request, batch_index=0, total_batches=1)
+                result = analyse_batch(batch, request, DEFAULT_TEST_ROLE_PROFILE, batch_index=0, total_batches=1)
                 
                 facts = result["posting_facts"]
                 assert len(facts) == 1
@@ -185,6 +202,7 @@ class TestAnalyseBatchNode:
         result = analyse_batch(
             batch=batch,
             request=request,
+            role_profile=DEFAULT_TEST_ROLE_PROFILE,
             batch_index=0,
             total_batches=1,
         )
@@ -228,6 +246,7 @@ class TestAnalyseBatchNode:
         result = analyse_batch(
             batch=batch,
             request=request,
+            role_profile=DEFAULT_TEST_ROLE_PROFILE,
             batch_index=0,
             total_batches=1,
         )
@@ -263,6 +282,7 @@ class TestAnalyseBatchNode:
         result = analyse_batch(
             batch=batch,
             request=request,
+            role_profile=DEFAULT_TEST_ROLE_PROFILE,
             batch_index=0,
             total_batches=1,
         )
@@ -346,3 +366,4 @@ class TestBroadenNode:
         
         # run_notes should mention no further relaxations
         assert any("no further" in note.lower() for note in result["run_notes"])
+

@@ -8,6 +8,7 @@ from scout.state import GraphState
 from scout.schemas import Brief, Insight, Recommendations, HiringOutlook, RunNotes
 from scout.llm import get_structured_llm, invoke_structured_llm
 from scout.analysis.confidence import confidence_for
+from scout.config import MIN_RELEVANT
 
 logger = logging.getLogger(__name__)
 
@@ -24,11 +25,14 @@ RULES:
 5. Report volume (n_core + n_adjacent) and 7-day share instead.
 6. Lead with n_core (stable count) plus "about N adjacent roles (LLM-judged, varies run to run)".
 7. Never blend core and adjacent counts into one number.
+8. Salary transparency insight MUST have Low confidence (disclosure is behavior, not demand signal).
+9. Outlook reason uses demand volume and recency ONLY (not pay transparency).
 
 HIRING OUTLOOK RUBRIC:
-- **Favourable**: Low demand (<20 postings) OR high disclosure (>50%) OR no concentration
-- **Competitive**: Moderate demand (20-50 postings) OR moderate disclosure (20-50%)
-- **Hard to fill**: High demand (>50 postings) OR very low disclosure (<20%) OR high employer concentration"""
+- **Favourable**: Low demand (<20 postings) OR most postings >7 days old (cooling market)
+- **Competitive**: Moderate demand (20-50 postings) OR balanced recency
+- **Hard to fill**: High demand (>50 postings) AND high 7-day share (>40%)
+"""
 
 
 def brief_node(state: GraphState) -> dict:
@@ -78,6 +82,38 @@ def brief_node(state: GraphState) -> dict:
     
     brief_notes = []
     
+    # Check for insufficient data
+    if n_relevant < MIN_RELEVANT:
+        brief_notes.append(f"⚠️  Insufficient data: only {n_relevant} relevant postings (minimum {MIN_RELEVANT} required)")
+        
+        # Build minimal brief with "Insufficient data" verdict
+        minimal_brief = {
+            "summary": f"Market analysis for {role} in {location} yielded insufficient data ({n_relevant} relevant postings found, minimum {MIN_RELEVANT} required).",
+            "insights": [
+                {
+                    "statement": f"Only {n_relevant} relevant postings found",
+                    "confidence": "Low",
+                    "n_postings": n_relevant,
+                    "evidence": f"Analyzed {n_analysed} postings, only {n_relevant} matched {role} criteria",
+                }
+            ],
+            "recommendations": {
+                "job_title": role,
+                "salary_band": "Insufficient data",
+                "top_skills": [],
+            },
+            "hiring_outlook": {
+                "verdict": "Insufficient data",
+                "one_line_reason": f"Only {n_relevant} relevant postings found (minimum {MIN_RELEVANT} required for analysis)",
+            },
+            "run_notes": _build_run_notes(state, []),
+        }
+        
+        return {
+            "brief": minimal_brief,
+            "run_notes": brief_notes,
+        }
+    
     # Build analysis summary for LLM
     analysis_json = {
         "request": {
@@ -117,13 +153,14 @@ Write a brief with:
    - For skills, quote share_of_postings_with_skills and say it's a lower bound
    - Pay insights only if n_disclosed >= 10; otherwise note "Limited pay data"
    - Report 7-day share, NOT "100% in last 30 days" (search window is 30 days)
+   - Salary transparency insight MUST have Low confidence (it's disclosure behavior, not demand)
 3. **recommendations**:
    - job_title: single most common title (e.g., "Data Analyst")
    - salary_band: "To be validated" (will be overwritten)
    - top_skills: top 5-10 skills from the JSON
 4. **hiring_outlook**:
    - verdict: "Favourable", "Competitive", or "Hard to fill"
-   - one_line_reason: short explanation based on volume, disclosure, 7-day share
+   - one_line_reason: based on demand VOLUME and 7-day RECENCY only (NOT pay transparency)
 
 Use the rubric in the system prompt to decide hiring outlook."""
     
@@ -177,13 +214,21 @@ Use the rubric in the system prompt to decide hiring outlook."""
             )
             insight.n_postings = n_relevant
         
-        # Overwrite confidence based on n_postings
-        computed_confidence = confidence_for(insight.n_postings)
-        if insight.confidence != computed_confidence:
-            overrides.append(
-                f"Insight confidence overwritten: {insight.confidence} → {computed_confidence} (n={insight.n_postings})"
-            )
-            insight.confidence = computed_confidence
+        # Force Low confidence for salary transparency insights
+        if any(keyword in insight.statement.lower() for keyword in ["salary", "pay", "compensation", "disclosed", "transparency"]):
+            if insight.confidence != "Low":
+                overrides.append(
+                    f"Salary transparency insight confidence forced to Low (was {insight.confidence})"
+                )
+                insight.confidence = "Low"
+        else:
+            # Overwrite confidence based on n_postings for other insights
+            computed_confidence = confidence_for(insight.n_postings)
+            if insight.confidence != computed_confidence:
+                overrides.append(
+                    f"Insight confidence overwritten: {insight.confidence} → {computed_confidence} (n={insight.n_postings})"
+                )
+                insight.confidence = computed_confidence
     
     # 2. Overwrite salary_band
     if salary_stats and salary_stats.get("n_disclosed", 0) >= 10:
@@ -238,7 +283,7 @@ Use the rubric in the system prompt to decide hiring outlook."""
     brief.recommendations.top_skills = restricted_skills
     
     # 4. Validate hiring_outlook verdict
-    valid_verdicts = ["Favourable", "Competitive", "Hard to fill"]
+    valid_verdicts = ["Favourable", "Competitive", "Hard to fill", "Insufficient data"]
     if brief.hiring_outlook.verdict not in valid_verdicts:
         overrides.append(
             f"hiring_outlook.verdict invalid: '{brief.hiring_outlook.verdict}' → 'Competitive'"
@@ -262,6 +307,7 @@ Use the rubric in the system prompt to decide hiring outlook."""
     return {
         "brief": brief_dict,
         "run_notes": brief_notes,
+        "llm_calls": 1,  # 1 call to generate brief
     }
 
 

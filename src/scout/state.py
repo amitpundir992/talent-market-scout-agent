@@ -39,6 +39,9 @@ class GraphState(TypedDict):
     answers: dict[str, str]
     """User's answers to clarifying questions, keyed by question text."""
     
+    llm_calls: Annotated[int, add]
+    """Running count of LLM API calls made during this run."""
+    
     # ========================================================================
     # Search Planning
     # ========================================================================
@@ -50,6 +53,17 @@ class GraphState(TypedDict):
     - max_pages: int (how many pages to fetch per query)
     - reasoning: str (why these queries were chosen)
     """
+    
+    role_profile: dict
+    """
+    Role-specific classification patterns:
+    - core_title_patterns: list[str] (titles that mean the same job)
+    - exclude_title_terms: list[str] (terms that signal different function)
+    - role_definition: str (one-line definition for LLM)
+    """
+    
+    thin_data: bool
+    """True if insufficient postings after broadening (stop retrying)."""
     
     # ========================================================================
     # Fetching & Retry Logic

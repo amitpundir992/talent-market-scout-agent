@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 from langgraph.types import Command
 
 from scout.graph import build_graph
-from scout.schemas import ParsedRequest, ClarifyDecision, SearchPlan, SearchQuery
+from scout.schemas import ParsedRequest, ClarifyDecision, SearchPlan, SearchQuery, RoleProfile
 
 
 # ============================================================================
@@ -36,6 +36,21 @@ MOCK_SEARCH_PLAN = SearchPlan(
     ],
     max_pages=1,
     reasoning="Focusing on Software Engineering in Austin based on clarifications",
+)
+
+MOCK_ROLE_PROFILE = RoleProfile(
+    core_title_patterns=[
+        "Software Engineer",
+        "Senior Software Engineer",
+        "Backend Engineer",
+        "Full Stack Engineer",
+    ],
+    exclude_title_terms=[
+        "scientist",
+        "analyst",
+        "manager",
+    ],
+    role_definition="Software engineers design, develop, and maintain software systems.",
 )
 
 MOCK_ADZUNA_RESULTS = {
@@ -73,6 +88,7 @@ def mock_llm():
          patch("scout.nodes.clarify.get_structured_llm") as mock_clarify_llm, \
          patch("scout.nodes.plan.get_structured_llm") as mock_plan_llm, \
          patch("scout.nodes.analyse.invoke_structured_llm") as mock_analyse_invoke, \
+         patch("scout.nodes.brief.invoke_structured_llm") as mock_brief_invoke, \
          patch("scout.llm.get_llm") as mock_base_llm:
         
         # Mock intake node LLM
@@ -85,9 +101,12 @@ def mock_llm():
         clarify_mock.invoke.return_value = MOCK_CLARIFY_DECISION
         mock_clarify_llm.return_value = (clarify_mock, None)
         
-        # Mock plan node LLM
+        # Mock plan node LLM - returns SearchPlan first, then RoleProfile, cycle repeats
         plan_mock = Mock()
-        plan_mock.invoke.return_value = MOCK_SEARCH_PLAN
+        # Use itertools.cycle to repeat the sequence indefinitely
+        from itertools import cycle
+        plan_responses = cycle([MOCK_SEARCH_PLAN, MOCK_ROLE_PROFILE])
+        plan_mock.invoke.side_effect = lambda *args, **kwargs: next(plan_responses)
         mock_plan_llm.return_value = (plan_mock, None)
         
         # Mock analyse node's invoke_structured_llm
@@ -110,6 +129,40 @@ def mock_llm():
         
         mock_analyse_invoke.side_effect = mock_analyse_invoke_fn
         
+        # Mock brief node's invoke_structured_llm
+        def mock_brief_invoke_fn(llm, prompt, fallback_llm=None, max_retries=2):
+            from scout.schemas import Brief, Insight, Recommendations, HiringOutlook, RunNotes
+            brief = Brief(
+                summary="Mock market brief",
+                insights=[
+                    Insight(
+                        statement="Moderate demand",
+                        confidence="Medium",
+                        n_postings=1,
+                        evidence="Based on 1 posting"
+                    )
+                ],
+                recommendations=Recommendations(
+                    job_title="Software Engineer",
+                    salary_band="Limited pay data",
+                    top_skills=["Python", "SQL"]
+                ),
+                hiring_outlook=HiringOutlook(
+                    verdict="Favourable",
+                    one_line_reason="Low demand with 1 posting"
+                ),
+                run_notes=RunNotes(
+                    questions_asked=[],
+                    answers_given={},
+                    postings_analyzed=1,
+                    assumptions=[],
+                    fetch_issues=[]
+                )
+            )
+            return brief, None
+        
+        mock_brief_invoke.side_effect = mock_brief_invoke_fn
+        
         # Mock base LLM
         base_llm_instance = Mock()
         mock_base_llm.return_value = base_llm_instance
@@ -119,6 +172,7 @@ def mock_llm():
             'clarify': mock_clarify_llm,
             'plan': mock_plan_llm,
             'analyse_invoke': mock_analyse_invoke,
+            'brief_invoke': mock_brief_invoke,
             'base': mock_base_llm,
         }
 
