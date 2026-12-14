@@ -105,6 +105,16 @@ class GraphState(TypedDict):
     - run_notes: dict (questions_asked, answers_given, postings_analyzed, assumptions)
     """
     
+    brief: dict
+    """
+    Final market brief as structured JSON (matches Brief Pydantic model):
+    - summary: str
+    - insights: list[dict] (each with statement, confidence, n_postings, evidence)
+    - recommendations: dict (job_title, salary_band, top_skills)
+    - hiring_outlook: dict (verdict: Favourable/Competitive/Hard to fill, one_line_reason)
+    - run_notes: dict (questions_asked, answers_given, postings_analyzed, assumptions)
+    """
+    
     run_notes: Annotated[list[str], add]
     """
     Accumulator for all run metadata: clarifications, assumptions, warnings.

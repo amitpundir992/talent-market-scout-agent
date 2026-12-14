@@ -170,23 +170,26 @@ class SkillCount(BaseModel):
 class Insight(BaseModel):
     """A single market insight with confidence level."""
     
-    text: str = Field(description="The insight narrative")
+    statement: str = Field(description="The insight narrative")
     confidence: Literal["High", "Medium", "Low"] = Field(
         description="Confidence level based on sample size and data quality"
     )
     n_postings: int = Field(
         description="Number of postings this insight is based on"
     )
+    evidence: str = Field(
+        description="Brief explanation of what this is based on"
+    )
 
 
 class Recommendations(BaseModel):
     """Hiring recommendations based on market data."""
     
-    suggested_titles: list[str] = Field(
-        description="Job titles to use in hiring (most common variants)"
+    job_title: str = Field(
+        description="Most common job title to use in hiring (single title)"
     )
     salary_band: str = Field(
-        description="Recommended salary range (e.g., '$70k-$95k annually')"
+        description="Recommended salary range or data limitation note"
     )
     top_skills: list[str] = Field(
         max_length=10, description="Top 10 skills to look for or mention"
@@ -199,7 +202,7 @@ class HiringOutlook(BaseModel):
     verdict: Literal["Favourable", "Competitive", "Hard to fill"] = Field(
         description="Market difficulty assessment"
     )
-    reason: str = Field(
+    one_line_reason: str = Field(
         max_length=200, description="One-line explanation for the verdict"
     )
 

@@ -9,6 +9,7 @@ from scout.nodes import intake_node, clarify_node, plan_node, fetch_node
 from scout.nodes.analyse import analyse_node
 from scout.nodes.merge import merge_node
 from scout.nodes.broaden import broaden_node
+from scout.nodes.brief import brief_node
 from scout.config import MIN_POSTINGS, MIN_RELEVANT
 
 
@@ -69,14 +70,14 @@ def route_after_fetch(state: GraphState) -> Literal["analyse", "broaden"]:
         return "analyse"
 
 
-def route_after_merge(state: GraphState) -> Literal["continue", "broaden"]:
+def route_after_merge(state: GraphState) -> Literal["brief", "broaden"]:
     """
     Route after merge node.
     
     Decision:
-    - Enough relevant postings (>= MIN_RELEVANT) → "continue" (to brief generation)
+    - Enough relevant postings (>= MIN_RELEVANT) → "brief" (generate brief)
     - Too few relevant and retry_count < 2 → "broaden"
-    - Too few relevant and retry_count >= 2 → "continue" (thin data)
+    - Too few relevant and retry_count >= 2 → "brief" (thin data)
     
     Rationale: NOW we know relevance, so we can check if we have enough
     relevant postings. If not, broaden and re-fetch/re-analyse.
@@ -87,22 +88,22 @@ def route_after_merge(state: GraphState) -> Literal["continue", "broaden"]:
     n_relevant = analysis.get("n_relevant", 0)
     
     if n_relevant >= MIN_RELEVANT:
-        return "continue"
+        return "brief"
     elif retry_count < 2:
         return "broaden"
     else:
         # Give up after 2 retries, proceed with thin data
-        return "continue"
+        return "brief"
 
 
 def build_graph() -> StateGraph:
     """
     Build the LangGraph StateGraph.
     
-    Flow for Phase 2B-1:
+    Flow for Phase 2B-2:
     START -> intake -> clarify? -> plan -> fetch -> (route) 
-       -> analyse_batch (Send API for parallel batches) -> merge -> (route)
-       -> broaden? (loop back to fetch) -> END
+       -> analyse_batch -> merge -> (route)
+       -> broaden? (loop back to fetch) -> brief -> END
     
     Routing points:
     1. After fetch: check if we have enough postings (>= MIN_POSTINGS)
@@ -111,9 +112,9 @@ def build_graph() -> StateGraph:
        - If no and retry_count >= 2 → analyse with thin data
     
     2. After merge: check if we have enough RELEVANT postings (>= MIN_RELEVANT)
-       - If yes → continue (to brief generation, not implemented yet)
+       - If yes → brief (generate brief)
        - If no and retry_count < 2 → broaden → fetch → analyse again
-       - If no and retry_count >= 2 → continue with thin data
+       - If no and retry_count >= 2 → brief (thin data)
     
     Returns:
         Compiled StateGraph with MemorySaver checkpointer
@@ -130,6 +131,7 @@ def build_graph() -> StateGraph:
     graph.add_node("analyse", analyse_node)
     graph.add_node("merge", merge_node)
     graph.add_node("broaden", broaden_node)
+    graph.add_node("brief", brief_node)
     
     # Add edges
     graph.add_edge(START, "intake")
@@ -174,15 +176,18 @@ def build_graph() -> StateGraph:
     # analyse -> merge
     graph.add_edge("analyse", "merge")
     
-    # Conditional: merge -> continue (END for now) or broaden
+    # Conditional: merge -> brief or broaden
     graph.add_conditional_edges(
         "merge",
         route_after_merge,
         {
-            "continue": END,  # For Phase 2B-1, we end here
+            "brief": "brief",
             "broaden": "broaden",
         }
     )
+    
+    # brief -> END
+    graph.add_edge("brief", END)
     
     # Compile with checkpointer for interrupt/resume support
     checkpointer = MemorySaver()

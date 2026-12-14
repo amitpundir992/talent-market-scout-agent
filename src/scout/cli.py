@@ -81,7 +81,7 @@ def handle_interrupt(interrupt_value: dict) -> dict[str, str]:
     return answers
 
 
-def run_agent(request: str, thread_id: str = "default", pre_answers: dict[str, str] | None = None) -> dict:
+def run_agent(request: str, thread_id: str | None = None, pre_answers: dict[str, str] | None = None) -> dict:
     """
     Run the agent with a hiring request.
     
@@ -89,12 +89,17 @@ def run_agent(request: str, thread_id: str = "default", pre_answers: dict[str, s
     
     Args:
         request: The hiring request string (e.g., "Data Analyst, Bangalore")
-        thread_id: Thread ID for the conversation (for checkpointer)
+        thread_id: Thread ID for the conversation (default: generate fresh uuid4)
         pre_answers: Optional dict of pre-supplied answers for non-interactive mode
     
     Returns:
         Final state dict
     """
+    
+    # Generate fresh thread_id if not provided
+    if not thread_id:
+        import uuid
+        thread_id = str(uuid.uuid4())
     
     # Validate configuration
     try:
@@ -210,6 +215,18 @@ def run_agent(request: str, thread_id: str = "default", pre_answers: dict[str, s
     safe_print(f"\n✅ Agent run finished.")
     print(f"   Postings collected: {len(state.get('postings', []))}")
     
+    # Print the markdown brief if available
+    if "brief" in state and state["brief"]:
+        from scout.nodes.brief import render_markdown
+        
+        print("\n" + "=" * 70)
+        print("  MARKET BRIEF")
+        print("=" * 70)
+        print()
+        
+        markdown = render_markdown(state["brief"])
+        print(markdown)
+    
     if state.get("run_notes"):
         safe_print("\n📋 Run Notes:")
         for note in state["run_notes"]:
@@ -286,9 +303,24 @@ def main() -> None:
         
         # Save results if requested
         if args.save:
+            # Save brief files if brief exists
+            if "brief" in final_state and final_state["brief"]:
+                from scout.nodes.brief import save_brief
+                import os
+                
+                # Determine output directory from save path
+                save_dir = os.path.dirname(args.save) or "."
+                paths = save_brief(final_state["brief"], output_dir=save_dir)
+                
+                safe_print(f"\n✅ Brief saved:")
+                safe_print(f"   JSON: {paths['json']}")
+                safe_print(f"   Markdown: {paths['markdown']}")
+            
+            # Also save full state
             with open(args.save, 'w', encoding='utf-8') as f:
-                json.dump(final_state, f, indent=2, default=str)
-            safe_print(f"\n✅ Results saved to {args.save}")
+                import json as json_module  # Avoid shadowing
+                json_module.dump(final_state, f, indent=2, default=str)
+            safe_print(f"   Full state: {args.save}")
         else:
             # Optionally save results interactively
             print("\n" + "=" * 70)
@@ -296,9 +328,24 @@ def main() -> None:
                 save = input("Save results to file? (y/n): ").strip().lower()
                 if save == 'y':
                     filename = input("Filename (default: results.json): ").strip() or "results.json"
+                    
+                    # Save brief files if brief exists
+                    if "brief" in final_state and final_state["brief"]:
+                        from scout.nodes.brief import save_brief
+                        import os
+                        
+                        save_dir = os.path.dirname(filename) or "."
+                        paths = save_brief(final_state["brief"], output_dir=save_dir)
+                        
+                        safe_print(f"✅ Brief saved:")
+                        safe_print(f"   JSON: {paths['json']}")
+                        safe_print(f"   Markdown: {paths['markdown']}")
+                    
+                    # Also save full state
                     with open(filename, 'w', encoding='utf-8') as f:
-                        json.dump(final_state, f, indent=2, default=str)
-                    safe_print(f"✅ Results saved to {filename}")
+                        import json as json_module  # Avoid shadowing
+                        json_module.dump(final_state, f, indent=2, default=str)
+                    safe_print(f"   Full state: {filename}")
             except (EOFError, KeyboardInterrupt):
                 # Non-interactive mode or user cancelled
                 pass
