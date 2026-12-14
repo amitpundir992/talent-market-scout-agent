@@ -45,7 +45,7 @@ MOCK_ADZUNA_RESULTS = {
             "description": f"Looking for a data analyst...{i}",
             "created": "2026-12-01T00:00:00Z",
         }
-        for i in range(15)  # Return 15 postings to exceed MIN_POSTINGS (10)
+        for i in range(35)  # Return 35 postings to exceed MIN_POSTINGS (30)
     ],
     "count": 50,
 }
@@ -86,7 +86,7 @@ def mock_llm_nodes():
         mock_plan.return_value = (plan_mock, None)
         
         # Mock analyse node's invoke_structured_llm
-        # Return facts for all 15 postings, all marked as relevant to satisfy MIN_RELEVANT
+        # Return facts for all 35 postings, all marked as relevant to satisfy MIN_RELEVANT (15)
         def mock_analyse_invoke_fn(llm, prompt, fallback_llm=None, max_retries=2):
             from scout.schemas import BatchFacts, PostingFacts
             facts = [
@@ -98,7 +98,7 @@ def mock_llm_nodes():
                     seniority="mid",
                     skills=["SQL", "Python"],
                 )
-                for i in range(15)
+                for i in range(35)
             ]
             return BatchFacts(facts=facts), None
         
