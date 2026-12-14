@@ -23,9 +23,9 @@ RULES:
 3. For skills, quote share_of_postings_with_skills and state it's a lower bound.
 4. Do NOT make "100% posted in last 30 days" an insight (search window is 30 days).
 5. Report volume (n_core + n_adjacent) and 7-day share instead.
-6. Lead with n_core (stable count) plus "about N adjacent roles (LLM-judged, varies run to run)".
+6. Lead with n_core (stable count) plus "about N adjacent roles (LLM-judged, varies run to run)" ONLY if n_adjacent > 0.
 7. Never blend core and adjacent counts into one number.
-8. Salary transparency insight MUST have Low confidence (disclosure is behavior, not demand signal).
+8. Salary transparency insight confidence is based on n_disclosed like other insights.
 9. Outlook reason uses demand volume and recency ONLY (not pay transparency).
 
 HIRING OUTLOOK RUBRIC:
@@ -147,13 +147,15 @@ Here is the precomputed analysis (JSON):
 Write a brief with:
 
 1. **summary**: 2-3 sentence overview of the market
+   - Format salary numbers with thousands separators (e.g., "135,000 USD" not "135000 USD")
 2. **insights**: 3-5 key insights (each with statement, confidence, n_postings, evidence)
-   - Lead demand insight with n_core (stable) + "about N adjacent roles (LLM-judged, varies)"
+   - Lead demand insight with n_core (stable) + "about N adjacent roles (LLM-judged, varies)" ONLY if n_adjacent > 0
+   - If n_adjacent == 0, just state n_core or n_relevant without mentioning adjacent
    - DO NOT blend core and adjacent into one number
    - For skills, quote share_of_postings_with_skills and say it's a lower bound
    - Pay insights only if n_disclosed >= 10; otherwise note "Limited pay data"
    - Report 7-day share, NOT "100% in last 30 days" (search window is 30 days)
-   - Salary transparency insight MUST have Low confidence (it's disclosure behavior, not demand)
+   - Salary transparency insight confidence is based on n_disclosed like other insights
 3. **recommendations**:
    - job_title: single most common title (e.g., "Data Analyst")
    - salary_band: "To be validated" (will be overwritten)
@@ -214,11 +216,13 @@ Use the rubric in the system prompt to decide hiring outlook."""
             )
             insight.n_postings = n_relevant
         
-        # Force Low confidence for salary transparency insights
+        # Force Low confidence for salary transparency insights only when n_disclosed < 10
         if any(keyword in insight.statement.lower() for keyword in ["salary", "pay", "compensation", "disclosed", "transparency"]):
-            if insight.confidence != "Low":
+            # Only force Low if we have insufficient salary data
+            n_disclosed = salary_stats.get("n_disclosed", 0) if salary_stats else 0
+            if n_disclosed < 10 and insight.confidence != "Low":
                 overrides.append(
-                    f"Salary transparency insight confidence forced to Low (was {insight.confidence})"
+                    f"Salary transparency insight confidence forced to Low (was {insight.confidence}, n_disclosed={n_disclosed})"
                 )
                 insight.confidence = "Low"
         else:
