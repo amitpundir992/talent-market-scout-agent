@@ -50,6 +50,98 @@ class TestAnalyseBatching:
         assert n_batches == 1
 
 
+class TestTitleFirstRelevance:
+    """Test title-first relevance logic with truncated descriptions."""
+    
+    def test_data_analyst_with_eeo_only_description(self):
+        """Data Analyst with EEO-only description should be relevant (title_only)."""
+        from scout.nodes.analyse import analyse_batch
+        
+        batch = [{
+            "id": "test-001",
+            "title": "Data Analyst",
+            "company": {"display_name": "Tech Corp"},
+            "description": "We are an equal opportunity employer and comply with all applicable laws."
+        }]
+        
+        request = {"role": "Data Analyst", "seniority": None}
+        
+        with patch("scout.nodes.analyse.get_structured_llm") as mock_llm_fn:
+            # Mock LLM to return relevant with title_only
+            mock_llm = Mock()
+            mock_llm.invoke.return_value = PostingFacts(
+                posting_id="test-001",
+                is_relevant=True,
+                relevance_reason="Matches target role",
+                evidence_quality="title_only",
+                normalized_title="Data Analyst",
+                seniority="unknown",
+                skills=[]
+            )
+            mock_llm_fn.return_value = (mock_llm, None)
+            
+            with patch("scout.nodes.analyse.invoke_structured_llm") as mock_invoke:
+                mock_invoke.return_value = (
+                    BatchFacts(facts=[PostingFacts(
+                        posting_id="test-001",
+                        is_relevant=True,
+                        relevance_reason="Matches target role",
+                        evidence_quality="title_only",
+                        normalized_title="Data Analyst",
+                        seniority="unknown",
+                        skills=[]
+                    )]),
+                    None
+                )
+                
+                result = analyse_batch(batch, request, batch_index=0, total_batches=1)
+                
+                facts = result["posting_facts"]
+                assert len(facts) == 1
+                assert facts[0]["is_relevant"] is True
+                assert facts[0]["evidence_quality"] == "title_only"
+    
+    def test_clinical_data_analyst_excluded(self):
+        """Clinical Data Analyst should be excluded despite 'Data Analyst' in title."""
+        from scout.nodes.analyse import analyse_batch
+        
+        batch = [{
+            "id": "test-002",
+            "title": "Clinical Data Analyst",
+            "company": {"display_name": "Pharma Corp"},
+            "description": "Manage clinical trial data and regulatory submissions."
+        }]
+        
+        request = {"role": "Data Analyst", "seniority": None}
+        
+        with patch("scout.nodes.analyse.get_structured_llm") as mock_llm_fn:
+            mock_llm = Mock()
+            mock_llm_fn.return_value = (mock_llm, None)
+            
+            with patch("scout.nodes.analyse.invoke_structured_llm") as mock_invoke:
+                # LLM marks it as not relevant
+                mock_invoke.return_value = (
+                    BatchFacts(facts=[PostingFacts(
+                        posting_id="test-002",
+                        is_relevant=False,
+                        relevance_reason="Clinical data management, not BI/analytics",
+                        evidence_quality="title_and_description",
+                        normalized_title="Clinical Data Analyst",
+                        seniority="unknown",
+                        skills=[]
+                    )]),
+                    None
+                )
+                
+                result = analyse_batch(batch, request, batch_index=0, total_batches=1)
+                
+                facts = result["posting_facts"]
+                assert len(facts) == 1
+                # Should remain False due to "clinical" in normalized title
+                assert facts[0]["is_relevant"] is False
+                assert "clinical" in facts[0]["relevance_reason"].lower()
+
+
 class TestAnalyseBatchNode:
     """Test the analyse_batch function with mocked LLM."""
     

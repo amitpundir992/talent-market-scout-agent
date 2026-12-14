@@ -85,7 +85,11 @@ class PostingFacts(BaseModel):
     )
     relevance_reason: str | None = Field(
         default=None,
-        description="Brief reason for relevance decision (if not relevant)"
+        description="Brief reason for relevance decision (required for both True and False)"
+    )
+    evidence_quality: Literal["title_and_description", "title_only"] | None = Field(
+        default=None,
+        description="Whether decision was based on title+description or title only (truncated/generic description)"
     )
     normalized_title: str = Field(
         description="Standardized job title (e.g., 'Data Analyst' even if posted as 'Data Ninja')"

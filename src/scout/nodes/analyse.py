@@ -122,28 +122,43 @@ Target Seniority: {seniority or "any"}
 
 You will receive {len(batch)} job postings. For each one:
 
-1. **is_relevant**: Does this posting match the target role AND job family?
-   - Relevant means the SAME job family and function as the requested role
-   - For Data Analyst: roles in data analysis, BI, business intelligence, analytics
-   - NOT relevant: different job families even if they have "analyst" in the title:
-     * Salesforce/CRM Admin or Business Analyst (CRM configuration, not data analysis)
-     * GIS Analyst (geographic mapping, not data analysis)
-     * ServiceNow/ITSM Analyst (IT service management, not data analysis)
-     * Procurement Analyst (supply chain, not data analysis)
-     * HR Systems Analyst (Workday/HR admin, not data analysis)
-     * Clinical Data Management (pharma/trials, not BI/analytics)
-     * Data Engineer (builds pipelines, not analysis)
-     * Data Scientist (ML/modeling, not BI/analytics)
+1. **is_relevant**: Decide from the TITLE first, then check description if needed.
+   
+   STEP 1 - Check the title:
+   - If the normalized title is a data-analyst-family title, it is RELEVANT:
+     * Data Analyst, Senior/Sr/Junior/Lead Data Analyst
+     * BI Analyst, Business Intelligence Analyst
+     * Reporting Analyst, Insights Analyst, Analytics Analyst
+   - Even if the description is only company overview or boilerplate, the title makes it relevant.
+   
+   STEP 2 - Exclude only if title or visible duties show a DIFFERENT function:
+   - Salesforce/CRM Analyst (CRM admin, not data analysis)
+   - GIS Analyst (geographic mapping)
+   - ServiceNow/ITSM Analyst (IT service management)
+   - Procurement/Supply Chain Analyst
+   - HR Systems Analyst (Workday/HR admin)
+   - Clinical Data Analyst/Manager (pharma trials)
+   - Data Engineer (pipeline building)
+   - Data Scientist (ML/modeling)
+   - Risk/Compliance Business Analyst
+   
+   A missing or uninformative description is NEVER a reason to exclude.
+   
    - If seniority is specified, check if it matches (junior/mid/senior)
-   - Set to true only if BOTH role family AND seniority match
 
-2. **relevance_reason**: If not relevant, briefly explain why (1 sentence). If relevant, leave empty or null.
+2. **relevance_reason**: ALWAYS fill this field (one short sentence) for BOTH outcomes.
+   - If relevant: "Matches target role" or similar
+   - If not relevant: explain why (e.g., "Clinical data management, not BI/analytics")
 
-3. **normalized_title**: Standardize the job title (e.g., "Data Ninja" → "Data Analyst")
+3. **evidence_quality**: 
+   - "title_and_description" if the visible text contains job duties or responsibilities
+   - "title_only" if description is only company overview, EEO policy, or generic text
 
-4. **seniority**: Infer from title and description: junior, mid, senior, or unknown
+4. **normalized_title**: Standardize the job title (e.g., "Data Ninja" → "Data Analyst")
 
-5. **skills**: Extract technical skills mentioned literally in the description.
+5. **seniority**: Infer from title and description: junior, mid, senior, or unknown
+
+6. **skills**: Extract technical skills mentioned literally in the description.
    - Max 12 skills per posting
    - Extract only what is explicitly stated (e.g., "Python", "SQL", "Tableau")
    - Do NOT infer or add skills not mentioned
@@ -213,17 +228,42 @@ Postings (batch {batch_index + 1}/{total_batches}):
     # Build a dict for quick lookup
     facts_by_id = {fact.posting_id: fact for fact in facts_list}
     
-    # Ensure all postings are covered
+    # Ensure all postings are covered and apply deterministic title-based override
     matched_facts = []
     n_omitted = 0
+    n_overridden = 0
     
     for posting in batch:
         posting_id = posting.get("id", "unknown")
         
         if posting_id in facts_by_id:
             fact = facts_by_id[posting_id]
-            # Convert to dict
-            matched_facts.append(fact.model_dump())
+            fact_dict = fact.model_dump()
+            
+            # Deterministic pre-check: override LLM if title matches data-analyst-family
+            normalized_title = fact_dict.get("normalized_title", "").lower()
+            
+            # Check if title is data-analyst-family
+            is_data_analyst_family = any(pattern in normalized_title for pattern in [
+                "data analyst", "business intelligence analyst", "bi analyst",
+                "reporting analyst", "insights analyst", "analytics analyst"
+            ])
+            
+            # Check if title contains excluded terms
+            has_excluded_term = any(term in normalized_title for term in [
+                "clinical", "gis", "governance", "procurement", "supply chain",
+                "servicenow", "itsm", "hr systems", "workday", "salesforce",
+                "data engineer", "data scientist", "risk", "compliance"
+            ])
+            
+            # Override: if title is data-analyst-family and no excluded term, force relevant=True
+            if is_data_analyst_family and not has_excluded_term:
+                if fact_dict.get("is_relevant") is False:
+                    fact_dict["is_relevant"] = True
+                    fact_dict["relevance_reason"] = "Matches target role (title-based override)"
+                    n_overridden += 1
+            
+            matched_facts.append(fact_dict)
         else:
             # Model omitted this posting
             n_omitted += 1
@@ -231,6 +271,7 @@ Postings (batch {batch_index + 1}/{total_batches}):
                 "posting_id": posting_id,
                 "is_relevant": None,
                 "relevance_reason": "Omitted by model",
+                "evidence_quality": None,
                 "normalized_title": "Unknown",
                 "seniority": "unknown",
                 "skills": [],
@@ -243,6 +284,10 @@ Postings (batch {batch_index + 1}/{total_batches}):
         f"analyzed {len(matched_facts)} postings, "
         f"{n_relevant} relevant"
     )
+    
+    if n_overridden > 0:
+        batch_notes.append(f"  ℹ️  Overridden {n_overridden} to relevant (title match)")
+        logger.info(f"Batch {batch_index + 1}: overridden {n_overridden} postings based on title")
     
     if n_omitted > 0:
         batch_notes.append(f"  ⚠️  Model omitted {n_omitted} postings")

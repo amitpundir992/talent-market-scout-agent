@@ -41,16 +41,19 @@ def merge_node(state: GraphState) -> dict:
     n_relevant = sum(1 for f in posting_facts if f.get("is_relevant") is True)
     n_failed = sum(1 for f in posting_facts if f.get("is_relevant") is None)
     
+    # Count evidence quality
+    relevant_facts = [f for f in posting_facts if f.get("is_relevant") is True]
+    n_title_only = sum(1 for f in relevant_facts if f.get("evidence_quality") == "title_only")
+    n_title_and_desc = sum(1 for f in relevant_facts if f.get("evidence_quality") == "title_and_description")
+    
     merge_notes.append(
         f"Analysis complete: {n_analysed} postings analyzed, "
-        f"{n_relevant} relevant, {n_failed} failed"
+        f"{n_relevant} relevant ({n_title_and_desc} with duties, {n_title_only} title only), "
+        f"{n_failed} failed"
     )
     
     if n_failed > 0:
         merge_notes.append(f"⚠️  {n_failed} postings failed analysis (LLM errors or omissions)")
-    
-    # Filter to relevant postings only
-    relevant_facts = [f for f in posting_facts if f.get("is_relevant") is True]
     
     if n_relevant == 0:
         # No relevant postings
@@ -62,6 +65,8 @@ def merge_node(state: GraphState) -> dict:
                 "n_relevant": 0,
                 "n_analysed": n_analysed,
                 "n_failed": n_failed,
+                "n_title_only": 0,
+                "n_title_and_description": 0,
                 "salary_stats": None,
                 "demand_stats": None,
                 "skill_counts": [],
@@ -128,6 +133,8 @@ def merge_node(state: GraphState) -> dict:
             "n_relevant": n_relevant,
             "n_analysed": n_analysed,
             "n_failed": n_failed,
+            "n_title_only": n_title_only,
+            "n_title_and_description": n_title_and_desc,
             "n_with_skills": n_with_skills,
             "salary_stats": salary_stats_dict,
             "demand_stats": demand_stats_dict,
