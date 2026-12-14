@@ -21,6 +21,8 @@ def analyse_node(state: GraphState) -> dict:
     """
     Analyse all postings in batches.
     
+    Sequential to respect Gemini free-tier rate limits; Send fan-out is a future improvement.
+    
     Processes postings sequentially in batches (for simplicity and rate limit control).
     
     Args:
@@ -67,10 +69,16 @@ def analyse_node(state: GraphState) -> dict:
     # Summary
     n_relevant = sum(1 for f in all_facts if f.get("is_relevant") is True)
     n_failed = sum(1 for f in all_facts if f.get("is_relevant") is None)
+    n_with_skills = sum(1 for f in all_facts if f.get("is_relevant") is True and f.get("skills"))
     
     all_notes.append(
         f"✓ Analysis complete: {len(all_facts)} postings analyzed, "
         f"{n_relevant} relevant, {n_failed} failed"
+    )
+    
+    all_notes.append(
+        f"ℹ️  Descriptions are truncated at 500 chars; "
+        f"{n_with_skills} of {n_relevant} relevant postings had extractable skills"
     )
     
     return {
@@ -114,10 +122,20 @@ Target Seniority: {seniority or "any"}
 
 You will receive {len(batch)} job postings. For each one:
 
-1. **is_relevant**: Does this posting match the target role and seniority?
-   - Match role semantically (e.g., "Data Analyst", "Business Analyst" for "Data Analyst")
+1. **is_relevant**: Does this posting match the target role AND job family?
+   - Relevant means the SAME job family and function as the requested role
+   - For Data Analyst: roles in data analysis, BI, business intelligence, analytics
+   - NOT relevant: different job families even if they have "analyst" in the title:
+     * Salesforce/CRM Admin or Business Analyst (CRM configuration, not data analysis)
+     * GIS Analyst (geographic mapping, not data analysis)
+     * ServiceNow/ITSM Analyst (IT service management, not data analysis)
+     * Procurement Analyst (supply chain, not data analysis)
+     * HR Systems Analyst (Workday/HR admin, not data analysis)
+     * Clinical Data Management (pharma/trials, not BI/analytics)
+     * Data Engineer (builds pipelines, not analysis)
+     * Data Scientist (ML/modeling, not BI/analytics)
    - If seniority is specified, check if it matches (junior/mid/senior)
-   - Set to true only if both match
+   - Set to true only if BOTH role family AND seniority match
 
 2. **relevance_reason**: If not relevant, briefly explain why (1 sentence). If relevant, leave empty or null.
 

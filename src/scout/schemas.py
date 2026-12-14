@@ -121,6 +121,9 @@ class SalaryStats(BaseModel):
     n_disclosed: int = Field(description="Number of postings with disclosed salary data")
     n_total: int = Field(description="Total number of postings analyzed")
     n_outliers_dropped: int = Field(default=0, description="Number of outliers removed via IQR")
+    pay_confidence: Literal["High", "Medium", "Low"] | None = Field(
+        default=None, description="Confidence level in salary statistics based on sample size"
+    )
 
 
 class DemandStats(BaseModel):
@@ -144,7 +147,10 @@ class SkillCount(BaseModel):
     
     skill: str = Field(description="Canonicalized skill name")
     count: int = Field(description="Number of postings mentioning this skill")
-    share: float = Field(description="Fraction of postings (0.0 to 1.0)")
+    share_of_relevant: float = Field(description="Fraction of all relevant postings (0.0 to 1.0)")
+    share_of_postings_with_skills: float | None = Field(
+        default=None, description="Fraction of relevant postings with ≥1 skill (0.0 to 1.0)"
+    )
 
 
 class Insight(BaseModel):

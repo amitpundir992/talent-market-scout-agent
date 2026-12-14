@@ -89,25 +89,34 @@ def canonicalise(skill: str) -> str:
 
 
 def count_skills(
-    skill_lists: list[list[str]], top_n: int = 10
+    skill_lists: list[list[str]], 
+    n_total_relevant: int | None = None,
+    top_n: int = 10
 ) -> list[SkillCount]:
     """Count skill occurrences across postings, counting each skill once per posting.
     
     Args:
-        skill_lists: List of skill lists, one per posting.
+        skill_lists: List of skill lists, one per posting (only postings with skills).
                      E.g., [["Python", "SQL"], ["python", "Tableau"], ...]
+        n_total_relevant: Total number of relevant postings (including those without skills).
+                          If None, uses len(skill_lists).
         top_n: Number of top skills to return (default 10)
     
     Returns:
         List of SkillCount objects, sorted by count descending, limited to top_n.
-        Each SkillCount includes the skill name, count, and share (0.0 to 1.0).
+        Each SkillCount includes:
+        - skill: canonical name
+        - count: number of postings with this skill
+        - share_of_relevant: count / n_total_relevant
+        - share_of_postings_with_skills: count / len(skill_lists)
     
     Counting rule: Each skill is counted AT MOST ONCE per posting, even if
     mentioned multiple times in the same posting's skill list.
     """
     # Count skills, ensuring each is counted once per posting
     skill_counter: Counter[str] = Counter()
-    n_postings = len(skill_lists)
+    n_with_skills = len(skill_lists)
+    n_relevant = n_total_relevant if n_total_relevant is not None else n_with_skills
     
     for skill_list in skill_lists:
         # Canonicalize and deduplicate within this posting
@@ -116,10 +125,17 @@ def count_skills(
         # Count each canonical skill once for this posting
         skill_counter.update(canonical_skills)
     
-    # Build results with counts and shares
+    # Build results with counts and both shares
     results = []
     for skill, count in skill_counter.most_common(top_n):
-        share = count / n_postings if n_postings > 0 else 0.0
-        results.append(SkillCount(skill=skill, count=count, share=share))
+        share_of_relevant = count / n_relevant if n_relevant > 0 else 0.0
+        share_of_skilled = count / n_with_skills if n_with_skills > 0 else 0.0
+        
+        results.append(SkillCount(
+            skill=skill, 
+            count=count, 
+            share_of_relevant=share_of_relevant,
+            share_of_postings_with_skills=share_of_skilled,
+        ))
     
     return results

@@ -104,13 +104,19 @@ def merge_node(state: GraphState) -> dict:
     )
     
     # Compute skill counts (over relevant facts)
-    # Extract skill lists from relevant_facts
-    skill_lists = [f.get("skills", []) for f in relevant_facts]
-    skill_counts = count_skills(skill_lists, top_n=10)
+    # Extract skill lists from relevant_facts (only those with ≥1 skill)
+    skill_lists = [f.get("skills", []) for f in relevant_facts if f.get("skills")]
+    n_with_skills = len(skill_lists)
     
-    merge_notes.append(
-        f"🛠️  Top skills: {', '.join([sc.skill for sc in skill_counts[:5]])}"
-    )
+    skill_counts = count_skills(skill_lists, n_total_relevant=n_relevant, top_n=10)
+    
+    if n_with_skills > 0:
+        merge_notes.append(
+            f"🛠️  Top skills: {', '.join([sc.skill for sc in skill_counts[:5]])} "
+            f"({n_with_skills}/{n_relevant} postings had extractable skills)"
+        )
+    else:
+        merge_notes.append("⚠️  No skills extracted from relevant postings")
     
     # Convert to dicts for JSON serialization
     salary_stats_dict = salary_stats.model_dump() if salary_stats else None
@@ -122,6 +128,7 @@ def merge_node(state: GraphState) -> dict:
             "n_relevant": n_relevant,
             "n_analysed": n_analysed,
             "n_failed": n_failed,
+            "n_with_skills": n_with_skills,
             "salary_stats": salary_stats_dict,
             "demand_stats": demand_stats_dict,
             "skill_counts": skill_counts_dict,

@@ -260,7 +260,6 @@ def main() -> None:
     pre_answers = None
     if args.answers:
         try:
-            import json
             parsed = json.loads(args.answers)
             # Support both dict with string keys "1", "2", "3" and list
             if isinstance(parsed, list):

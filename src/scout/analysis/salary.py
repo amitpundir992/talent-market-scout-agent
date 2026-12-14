@@ -142,10 +142,13 @@ def compute_salary_stats(
     Returns:
         SalaryStats if at least 3 postings have disclosed salary, else None.
         Uses IQR outlier removal (1.5x multiplier) before computing percentiles.
+        Sets pay_confidence based on n_disclosed using confidence_for().
     
     When fewer than 3 salaries are disclosed, we cannot reliably compute
     a range, so we return None rather than fabricating statistics.
     """
+    from scout.analysis.confidence import confidence_for
+    
     # Extract and normalize all salaries
     salaries = []
     for posting in postings:
@@ -156,6 +159,9 @@ def compute_salary_stats(
     n_disclosed = len(salaries)
     n_total = len(postings)
     disclosure_share = n_disclosed / n_total if n_total > 0 else 0.0
+    
+    # Compute confidence based on n_disclosed
+    pay_confidence = confidence_for(n_disclosed)
     
     # Need at least 3 for meaningful statistics
     if n_disclosed < 3:
@@ -169,6 +175,7 @@ def compute_salary_stats(
             n_disclosed=n_disclosed,
             n_total=n_total,
             n_outliers_dropped=0,
+            pay_confidence=pay_confidence,
         )
     
     # Remove outliers
@@ -186,6 +193,7 @@ def compute_salary_stats(
             n_disclosed=n_disclosed,
             n_total=n_total,
             n_outliers_dropped=n_outliers,
+            pay_confidence=pay_confidence,
         )
     
     # Compute percentiles
@@ -204,4 +212,5 @@ def compute_salary_stats(
         n_disclosed=n_disclosed,
         n_total=n_total,
         n_outliers_dropped=n_outliers,
+        pay_confidence=pay_confidence,
     )

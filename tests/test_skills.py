@@ -82,7 +82,7 @@ class TestCountSkills:
         assert len(result) == 1
         assert result[0].skill == "python"
         assert result[0].count == 1
-        assert result[0].share == 1.0
+        assert result[0].share_of_relevant == 1.0
     
     def test_single_posting_multiple_skills(self):
         """Single posting with multiple skills."""
@@ -91,7 +91,7 @@ class TestCountSkills:
         # All have count 1, share 1.0
         for skill_count in result:
             assert skill_count.count == 1
-            assert skill_count.share == 1.0
+            assert skill_count.share_of_relevant == 1.0
     
     def test_multiple_postings(self):
         """Multiple postings with overlapping skills."""
@@ -105,7 +105,7 @@ class TestCountSkills:
         # Python: 2/3, SQL: 2/3, Tableau: 1/3, Excel: 1/3
         python_count = next(s for s in result if s.skill == "python")
         assert python_count.count == 2
-        assert python_count.share == 2 / 3
+        assert python_count.share_of_relevant == 2 / 3
         
         sql_count = next(s for s in result if s.skill == "sql")
         assert sql_count.count == 2
@@ -133,7 +133,7 @@ class TestCountSkills:
         # All postgres variants should be counted as postgresql
         pg_count = next(s for s in result if s.skill == "postgresql")
         assert pg_count.count == 3
-        assert pg_count.share == 1.0
+        assert pg_count.share_of_relevant == 1.0
     
     def test_case_insensitive_merging(self):
         """Different cases should be merged."""
@@ -187,3 +187,30 @@ class TestCountSkills:
         assert len(result) == 2
         skills = {s.skill for s in result}
         assert skills == {"python", "sql"}
+    
+    def test_dual_shares(self):
+        """Should compute both share_of_relevant and share_of_postings_with_skills."""
+        # 10 total relevant postings, but only 5 have skills
+        skill_lists = [
+            ["Python", "SQL"],    # Posting 1
+            ["Python"],           # Posting 2
+            ["SQL", "Tableau"],   # Posting 3
+            ["Python", "Excel"],  # Posting 4
+            ["Tableau"],          # Posting 5
+            # 5 more postings with no skills (not in skill_lists)
+        ]
+        n_total_relevant = 10
+        
+        result = count_skills(skill_lists, n_total_relevant=n_total_relevant, top_n=10)
+        
+        # Python appears in 3 of 5 postings with skills
+        python_count = next(s for s in result if s.skill == "python")
+        assert python_count.count == 3
+        assert python_count.share_of_relevant == 3 / 10  # 30% of all relevant
+        assert python_count.share_of_postings_with_skills == 3 / 5  # 60% of those with skills
+        
+        # SQL appears in 2 of 5
+        sql_count = next(s for s in result if s.skill == "sql")
+        assert sql_count.count == 2
+        assert sql_count.share_of_relevant == 2 / 10
+        assert sql_count.share_of_postings_with_skills == 2 / 5

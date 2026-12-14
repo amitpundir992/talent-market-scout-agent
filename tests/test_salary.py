@@ -201,3 +201,37 @@ class TestComputeSalaryStats:
         # First should be converted: 50k * 12 = 600k
         # Median should be around 1.2M
         assert 1000000 <= stats.median <= 1300000
+    
+    def test_pay_confidence_low_when_few_disclosed(self):
+        """pay_confidence should be Low when n_disclosed < 10."""
+        postings = [
+            {"salary_min": 60000, "salary_is_predicted": "0"},
+            {"salary_min": 70000, "salary_is_predicted": "0"},
+            {"salary_min": 80000, "salary_is_predicted": "0"},
+            {"salary_min": 90000, "salary_is_predicted": "0"},
+            {"salary_min": 100000, "salary_is_predicted": "0"},
+            {"salary_min": 110000, "salary_is_predicted": "0"},
+        ]
+        stats = compute_salary_stats(postings, "USD")
+        assert stats.n_disclosed == 6
+        assert stats.pay_confidence == "Low"
+    
+    def test_pay_confidence_medium_when_10_to_29(self):
+        """pay_confidence should be Medium when 10 <= n_disclosed < 30."""
+        postings = [
+            {"salary_min": i * 10000, "salary_is_predicted": "0"}
+            for i in range(5, 20)  # 15 postings with salaries 50k to 190k
+        ]
+        stats = compute_salary_stats(postings, "USD")
+        assert stats.n_disclosed == 15
+        assert stats.pay_confidence == "Medium"
+    
+    def test_pay_confidence_high_when_30_plus(self):
+        """pay_confidence should be High when n_disclosed >= 30."""
+        postings = [
+            {"salary_min": i * 1000, "salary_is_predicted": "0"}
+            for i in range(50, 85)  # 35 postings
+        ]
+        stats = compute_salary_stats(postings, "USD")
+        assert stats.n_disclosed == 35
+        assert stats.pay_confidence == "High"
