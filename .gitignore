@@ -76,3 +76,20 @@ PROGRESS.md
 PHASE*.md
 !docs/PHASE*.md
 docs/dev-notes/
+
+# run outputs and scratch
+results_*.json
+run_*.json
+run*_tiers.json
+*_brief.json
+/brief.json
+/brief.md
+*.log
+output/
+docs/dev-notes/
+PHASE*.md
+*SUMMARY*
+VERIFICATION*
+INVESTIGATION*
+run_*.ps1
+/test_*.py
