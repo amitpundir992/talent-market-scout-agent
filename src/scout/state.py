@@ -74,13 +74,21 @@ class GraphState(TypedDict):
     # Analysis Results
     # ========================================================================
     
+    posting_facts: Annotated[list[dict], add]
+    """
+    Per-posting LLM extraction results (is_relevant, skills, seniority, etc.).
+    Uses add operator to append facts from multiple batches.
+    """
+    
     analysis: dict
     """
-    Extracted and computed analysis:
-    - posting_facts: list[dict] (per-posting LLM extraction: skills, seniority, etc.)
+    Computed analysis (from merge node):
+    - n_relevant: int (number of relevant postings)
+    - n_analysed: int (total postings analyzed)
+    - n_failed: int (postings that failed analysis)
     - salary_stats: dict (median, P25, P75, disclosure_share, currency)
-    - skill_counts: dict[str, int] (top skills with counts)
-    - demand_metrics: dict (total postings, by seniority, by title variant)
+    - skill_counts: list[dict] (top skills with counts and shares)
+    - demand_stats: dict (n_postings, recency shares, top employers)
     """
     
     # ========================================================================

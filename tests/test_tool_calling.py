@@ -38,13 +38,14 @@ MOCK_SEARCH_PLAN = SearchPlan(
 MOCK_ADZUNA_RESULTS = {
     "results": [
         {
-            "id": "1001",
+            "id": f"100{i}",
             "title": "Data Analyst",
-            "company": {"display_name": "Tech Corp"},
+            "company": {"display_name": f"Tech Corp {i}"},
             "location": {"display_name": "Bangalore, Karnataka"},
-            "description": "Looking for a data analyst...",
+            "description": f"Looking for a data analyst...{i}",
             "created": "2026-12-01T00:00:00Z",
         }
+        for i in range(15)  # Return 15 postings to exceed MIN_POSTINGS (10)
     ],
     "count": 50,
 }
@@ -66,22 +67,42 @@ def mock_llm_nodes():
     """Mock LLM for intake, clarify, and plan nodes."""
     with patch("scout.nodes.intake.get_structured_llm") as mock_intake, \
          patch("scout.nodes.clarify.get_structured_llm") as mock_clarify, \
-         patch("scout.nodes.plan.get_structured_llm") as mock_plan:
+         patch("scout.nodes.plan.get_structured_llm") as mock_plan, \
+         patch("scout.nodes.analyse.invoke_structured_llm") as mock_analyse_invoke:
         
         # Mock intake
         intake_mock = Mock()
         intake_mock.invoke.return_value = MOCK_PARSED_REQUEST
-        mock_intake.return_value = intake_mock
+        mock_intake.return_value = (intake_mock, None)
         
         # Mock clarify
         clarify_mock = Mock()
         clarify_mock.invoke.return_value = MOCK_CLARIFY_DECISION_CLEAR
-        mock_clarify.return_value = clarify_mock
+        mock_clarify.return_value = (clarify_mock, None)
         
         # Mock plan
         plan_mock = Mock()
         plan_mock.invoke.return_value = MOCK_SEARCH_PLAN
-        mock_plan.return_value = plan_mock
+        mock_plan.return_value = (plan_mock, None)
+        
+        # Mock analyse node's invoke_structured_llm
+        # Return facts for all 15 postings, all marked as relevant to satisfy MIN_RELEVANT
+        def mock_analyse_invoke_fn(llm, prompt, fallback_llm=None, max_retries=2):
+            from scout.schemas import BatchFacts, PostingFacts
+            facts = [
+                PostingFacts(
+                    posting_id=f"100{i}",
+                    is_relevant=True,
+                    relevance_reason=None,
+                    normalized_title="Data Analyst",
+                    seniority="mid",
+                    skills=["SQL", "Python"],
+                )
+                for i in range(15)
+            ]
+            return BatchFacts(facts=facts), None
+        
+        mock_analyse_invoke.side_effect = mock_analyse_invoke_fn
         
         yield
 
@@ -268,6 +289,7 @@ def test_max_rounds_limit(mock_llm_nodes, mock_adzuna):
     """Test that the model is limited to max 3 rounds of tool calls."""
     
     fake_llm = MagicMock()
+    fake_llm_with_tools = MagicMock()
     
     # Model keeps returning tool calls (would loop forever without limit)
     tool_call = {
@@ -277,8 +299,8 @@ def test_max_rounds_limit(mock_llm_nodes, mock_adzuna):
     }
     
     # Return tool calls indefinitely
-    fake_llm.invoke.return_value = AIMessage(content="", tool_calls=[tool_call])
-    fake_llm.bind_tools = Mock(return_value=fake_llm)
+    fake_llm_with_tools.invoke.return_value = AIMessage(content="", tool_calls=[tool_call])
+    fake_llm.bind_tools = Mock(return_value=fake_llm_with_tools)
     
     with patch("scout.nodes.fetch.get_llm", return_value=fake_llm):
         graph = build_graph()
@@ -289,8 +311,9 @@ def test_max_rounds_limit(mock_llm_nodes, mock_adzuna):
             "raw_request": "Data Analyst, Bangalore",
         }, config)
         
-        # Model should have been invoked at most 3 times (max_rounds)
-        assert fake_llm.invoke.call_count <= 3, f"Should limit to 3 rounds, got {fake_llm.invoke.call_count}"
+        # The LLM with tools should have been invoked at most 3 times (max_rounds)
+        # We check fake_llm_with_tools, not fake_llm, since only the tool-bound version is used in the loop
+        assert fake_llm_with_tools.invoke.call_count <= 3, f"Should limit to 3 rounds, got {fake_llm_with_tools.invoke.call_count}"
         
         # Should still have results
         postings = result.get("postings", [])

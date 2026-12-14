@@ -25,7 +25,7 @@ def clarify_node(state: GraphState) -> dict:
     parsed_request = state["parsed_request"]
     
     # Decide if clarification is needed
-    llm = get_structured_llm(ClarifyDecision, temperature=0.0)
+    llm, fallback = get_structured_llm(ClarifyDecision, temperature=0.0)
     
     prompt = CLARIFY_PROMPT.format(
         raw_request=raw_request,

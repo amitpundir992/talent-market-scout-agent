@@ -45,6 +45,7 @@ def fetch_node(state: GraphState) -> dict:
     
     queries = search_plan.get("queries", [])
     max_pages = search_plan.get("max_pages", 1)
+    max_days_old = search_plan.get("max_days_old")  # May be None, will use default from config
     
     fetch_notes = []
     all_postings = []
@@ -179,12 +180,16 @@ def fetch_node(state: GraphState) -> dict:
                 
                 # Make API call
                 try:
-                    result = search_jobs.invoke({
+                    call_args = {
                         "what": what,
                         "where": where,
                         "country": country,
                         "page": page,
-                    })
+                    }
+                    if max_days_old is not None:
+                        call_args["max_days_old"] = max_days_old
+                    
+                    result = search_jobs.invoke(call_args)
                     
                     if "error" in result:
                         error_msg = f"❌ Query {query_idx} '{what}' in '{where}' page {page}: {result['error']}"

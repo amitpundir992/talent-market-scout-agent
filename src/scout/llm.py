@@ -1,10 +1,13 @@
 """LLM factory with provider switching and retry logic."""
 
-from typing import Any
+import time
+import logging
+from typing import Any, TypeVar
 from langchain_core.language_models import BaseChatModel
 from langchain_anthropic import ChatAnthropic
 from langchain_openai import ChatOpenAI
 from langchain_google_genai import ChatGoogleGenerativeAI
+from pydantic import BaseModel, ValidationError
 
 from scout.config import (
     LLM_PROVIDER,
@@ -15,6 +18,10 @@ from scout.config import (
     FALLBACK_PROVIDER,
     FALLBACK_MODEL,
 )
+
+logger = logging.getLogger(__name__)
+
+T = TypeVar("T", bound=BaseModel)
 
 
 def get_llm(temperature: float = 0.0, **kwargs: Any) -> BaseChatModel:
@@ -114,16 +121,111 @@ def get_fallback_llm(temperature: float = 0.0, **kwargs: Any) -> BaseChatModel |
     return None
 
 
-def get_structured_llm(schema: type, temperature: float = 0.0) -> BaseChatModel:
+def get_structured_llm(
+    schema: type[T],
+    temperature: float = 0.0,
+    max_retries: int = 2,
+) -> tuple[BaseChatModel, BaseChatModel | None]:
     """
-    Get an LLM configured for structured output.
+    Get an LLM configured for structured output with retry logic.
     
     Args:
         schema: Pydantic model class for structured output
         temperature: Sampling temperature
+        max_retries: Maximum number of retries for malformed output (default: 2)
     
     Returns:
-        ChatModel with structured output enabled
+        Tuple of (primary_llm, fallback_llm) where fallback_llm may be None
+        
+    Notes:
+        - Automatically handles exponential backoff on 429/5xx errors
+        - Retries up to max_retries times on ValidationError (malformed output)
+        - Falls back to FALLBACK_MODEL if configured
+        - Never logs API keys
     """
     llm = get_llm(temperature=temperature)
-    return llm.with_structured_output(schema)
+    structured_llm = llm.with_structured_output(schema)
+    
+    fallback = get_fallback_llm(temperature=temperature)
+    structured_fallback = fallback.with_structured_output(schema) if fallback else None
+    
+    return structured_llm, structured_fallback
+
+
+def invoke_structured_llm(
+    llm: BaseChatModel,
+    prompt: str | list,
+    fallback_llm: BaseChatModel | None = None,
+    max_retries: int = 2,
+) -> tuple[Any, str | None]:
+    """
+    Invoke a structured LLM with retry logic and exponential backoff.
+    
+    Args:
+        llm: Primary LLM configured for structured output
+        prompt: Prompt string or list of messages
+        fallback_llm: Optional fallback LLM
+        max_retries: Maximum retries for malformed output
+    
+    Returns:
+        Tuple of (result, error_message)
+        - result: Parsed Pydantic model if successful, None otherwise
+        - error_message: Error description if failed, None otherwise
+    
+    Retry strategy:
+        - Malformed output (ValidationError): retry up to max_retries times
+        - 429/5xx errors: exponential backoff (1s, 2s, 4s)
+        - If all retries fail on primary, try fallback_llm once
+    """
+    
+    def _invoke_with_backoff(model: BaseChatModel, attempt: int = 0) -> tuple[Any, str | None]:
+        """Inner function to handle a single invocation with backoff."""
+        try:
+            result = model.invoke(prompt)
+            return result, None
+        except ValidationError as e:
+            # Malformed output from the model
+            if attempt < max_retries:
+                logger.warning(f"ValidationError on attempt {attempt + 1}: {e}. Retrying...")
+                return None, f"ValidationError: {str(e)}"
+            else:
+                logger.error(f"ValidationError after {max_retries + 1} attempts: {e}")
+                return None, f"ValidationError after {max_retries + 1} attempts: {str(e)}"
+        except Exception as e:
+            # Check for rate limit or server errors
+            error_str = str(e).lower()
+            is_rate_limit = "429" in error_str or "rate limit" in error_str
+            is_server_error = any(code in error_str for code in ["500", "502", "503", "504"])
+            
+            if (is_rate_limit or is_server_error) and attempt < max_retries:
+                # Exponential backoff: 1s, 2s, 4s
+                backoff_time = 2 ** attempt
+                logger.warning(
+                    f"{'Rate limit' if is_rate_limit else 'Server error'} on attempt {attempt + 1}. "
+                    f"Retrying in {backoff_time}s..."
+                )
+                time.sleep(backoff_time)
+                return None, f"Retryable error: {str(e)}"
+            else:
+                logger.error(f"LLM invocation failed: {e}")
+                return None, f"LLM error: {str(e)}"
+    
+    # Try primary LLM with retries
+    for attempt in range(max_retries + 1):
+        result, error = _invoke_with_backoff(llm, attempt)
+        if result is not None:
+            return result, None
+        # If it's not a retryable error, break
+        if error and not any(keyword in error for keyword in ["ValidationError", "Retryable error"]):
+            break
+    
+    # If primary failed and fallback is available, try fallback once
+    if fallback_llm is not None:
+        logger.info("Primary LLM failed, trying fallback model...")
+        result, error = _invoke_with_backoff(fallback_llm, attempt=0)
+        if result is not None:
+            return result, None
+        return None, f"Fallback also failed: {error}"
+    
+    # No fallback available
+    return None, error

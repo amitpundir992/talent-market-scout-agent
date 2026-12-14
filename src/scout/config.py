@@ -60,10 +60,11 @@ MIN_POSTINGS_MEDIUM_CONFIDENCE = 10
 CONSISTENCY_THRESHOLD = 0.6  # Minimum consistency for high confidence (60%)
 
 MAX_FETCH_RETRIES = 2  # Max times to broaden search if too few results
-MIN_POSTINGS_THRESHOLD = 10  # Minimum postings before broadening
+MIN_POSTINGS = 10  # Minimum postings before broadening
+MIN_RELEVANT = 10  # Minimum relevant postings after analysis
 
-BATCH_SIZE = 50  # Number of postings per batch for LLM analysis
-BATCH_THRESHOLD = 200  # Use Send API batching when >200 postings
+ANALYSE_BATCH_SIZE = 25  # Number of postings per batch for LLM analysis (Gemini free-tier)
+ANALYSE_BATCH_DELAY = 1.0  # Delay between batches (seconds) to respect rate limits
 
 
 # ============================================================================

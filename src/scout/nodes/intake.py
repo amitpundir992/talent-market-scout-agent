@@ -20,7 +20,7 @@ def intake_node(state: GraphState) -> dict:
     raw_request = state["raw_request"]
     
     # Use LLM with structured output to parse the request
-    llm = get_structured_llm(ParsedRequest, temperature=0.0)
+    llm, fallback = get_structured_llm(ParsedRequest, temperature=0.0)
     
     prompt = INTAKE_PROMPT.format(raw_request=raw_request)
     parsed: ParsedRequest = llm.invoke([
@@ -33,6 +33,7 @@ def intake_node(state: GraphState) -> dict:
         "retry_count": 0,
         "run_notes": [f"Parsed request: {parsed.role} in {parsed.location} ({parsed.country})"],
         "postings": [],  # Initialize empty
+        "posting_facts": [],  # Initialize empty
         "fetch_notes": [],  # Initialize empty
         "answers": {},  # Initialize empty
     }

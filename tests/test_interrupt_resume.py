@@ -72,22 +72,43 @@ def mock_llm():
     with patch("scout.nodes.intake.get_structured_llm") as mock_intake_llm, \
          patch("scout.nodes.clarify.get_structured_llm") as mock_clarify_llm, \
          patch("scout.nodes.plan.get_structured_llm") as mock_plan_llm, \
+         patch("scout.nodes.analyse.invoke_structured_llm") as mock_analyse_invoke, \
          patch("scout.llm.get_llm") as mock_base_llm:
         
         # Mock intake node LLM
         intake_mock = Mock()
         intake_mock.invoke.return_value = MOCK_PARSED_REQUEST
-        mock_intake_llm.return_value = intake_mock
+        mock_intake_llm.return_value = (intake_mock, None)
         
         # Mock clarify node LLM
         clarify_mock = Mock()
         clarify_mock.invoke.return_value = MOCK_CLARIFY_DECISION
-        mock_clarify_llm.return_value = clarify_mock
+        mock_clarify_llm.return_value = (clarify_mock, None)
         
         # Mock plan node LLM
         plan_mock = Mock()
         plan_mock.invoke.return_value = MOCK_SEARCH_PLAN
-        mock_plan_llm.return_value = plan_mock
+        mock_plan_llm.return_value = (plan_mock, None)
+        
+        # Mock analyse node's invoke_structured_llm
+        # Return a BatchFacts with one fact per posting in the batch
+        def mock_analyse_invoke_fn(llm, prompt, fallback_llm=None, max_retries=2):
+            # Extract posting IDs from the prompt to generate matching facts
+            # For simplicity, return a minimal valid BatchFacts
+            from scout.schemas import BatchFacts, PostingFacts
+            facts = [
+                PostingFacts(
+                    posting_id="12345",
+                    is_relevant=True,
+                    relevance_reason=None,
+                    normalized_title="Software Engineer",
+                    seniority="mid",
+                    skills=["Python", "SQL"],
+                )
+            ]
+            return BatchFacts(facts=facts), None
+        
+        mock_analyse_invoke.side_effect = mock_analyse_invoke_fn
         
         # Mock base LLM
         base_llm_instance = Mock()
@@ -97,6 +118,7 @@ def mock_llm():
             'intake': mock_intake_llm,
             'clarify': mock_clarify_llm,
             'plan': mock_plan_llm,
+            'analyse_invoke': mock_analyse_invoke,
             'base': mock_base_llm,
         }
 

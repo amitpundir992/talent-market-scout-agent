@@ -22,7 +22,7 @@ def plan_node(state: GraphState) -> dict:
     answers = state.get("answers", {})
     
     # Generate search plan using structured output
-    llm = get_structured_llm(SearchPlan, temperature=0.0)
+    llm, fallback = get_structured_llm(SearchPlan, temperature=0.0)
     
     prompt = PLAN_PROMPT.format(
         raw_request=raw_request,

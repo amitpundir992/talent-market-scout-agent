@@ -63,6 +63,9 @@ class SearchPlan(BaseModel):
     max_pages: int = Field(
         default=2, ge=1, le=5, description="Maximum pages to fetch per query"
     )
+    max_days_old: int = Field(
+        default=30, ge=1, le=90, description="Maximum age of postings in days (default: 30)"
+    )
     reasoning: str = Field(
         description="Explanation of why these queries and pages were chosen"
     )
@@ -76,6 +79,14 @@ class PostingFacts(BaseModel):
     """Extracted facts from a single job posting (via LLM)."""
     
     posting_id: str = Field(description="Unique identifier from the posting")
+    is_relevant: bool | None = Field(
+        description="Whether the posting matches the requested role and seniority. "
+        "None if the model omitted this posting."
+    )
+    relevance_reason: str | None = Field(
+        default=None,
+        description="Brief reason for relevance decision (if not relevant)"
+    )
     normalized_title: str = Field(
         description="Standardized job title (e.g., 'Data Analyst' even if posted as 'Data Ninja')"
     )
@@ -83,10 +94,16 @@ class PostingFacts(BaseModel):
         description="Inferred seniority level"
     )
     skills: list[str] = Field(
-        description="List of technical skills mentioned (e.g., 'Python', 'SQL', 'Tableau')"
+        max_length=12,
+        description="List of technical skills mentioned (max 12, extracted from text as-is)"
     )
-    remote_friendly: bool = Field(
-        description="Whether the posting mentions remote work options"
+
+
+class BatchFacts(BaseModel):
+    """Batch of extracted facts from multiple job postings."""
+    
+    facts: list[PostingFacts] = Field(
+        description="List of extracted facts, one per posting"
     )
 
 
