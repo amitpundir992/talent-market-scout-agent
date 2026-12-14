@@ -145,12 +145,20 @@ def run_agent(request: str, thread_id: str | None = None, pre_answers: dict[str,
     print(f"Request: {request}")
     print(f"Thread ID: {thread_id}")
     
+    # Timing instrumentation
+    import time as time_module
+    node_timings = {}
+    start_time = time_module.time()
+    
     # Run the graph
     state = None
     while True:
         # Stream events
         for event in graph.stream(initial_state if state is None else None, config, stream_mode="updates"):
             for node_name, node_output in event.items():
+                # Record timing
+                node_start = time_module.time()
+                
                 print(f"\n[{node_name}]", end=" ")
                 
                 # Print run notes if present
@@ -162,6 +170,13 @@ def run_agent(request: str, thread_id: str | None = None, pre_answers: dict[str,
                 if "fetch_notes" in node_output:
                     for note in node_output["fetch_notes"]:
                         safe_print(f"\n  🔍 {note}")
+                
+                # Record elapsed time for this node
+                node_elapsed = time_module.time() - node_start
+                if node_name not in node_timings:
+                    node_timings[node_name] = []
+                node_timings[node_name].append(node_elapsed)
+                print(f" ({node_elapsed:.1f}s)", end="")
         
         # Check if interrupted
         snapshot = graph.get_state(config)
@@ -211,9 +226,21 @@ def run_agent(request: str, thread_id: str | None = None, pre_answers: dict[str,
             break
     
     # Print final state summary
+    total_elapsed = time_module.time() - start_time
+    
     print_section("EXECUTION COMPLETE")
-    safe_print(f"\n✅ Agent run finished.")
+    safe_print(f"\n✅ Agent run finished in {total_elapsed:.1f}s")
     print(f"   Postings collected: {len(state.get('postings', []))}")
+    
+    # Print timing table
+    print("\n" + "=" * 70)
+    print("  NODE TIMINGS")
+    print("=" * 70)
+    for node_name, times in node_timings.items():
+        total_time = sum(times)
+        avg_time = total_time / len(times) if times else 0
+        print(f"{node_name:20s}: {total_time:6.1f}s (avg {avg_time:.1f}s × {len(times)} calls)")
+    print("=" * 70)
     
     # Print the markdown brief if available
     if "brief" in state and state["brief"]:
@@ -263,6 +290,12 @@ def main() -> None:
         help='Answers to clarification questions as JSON by index, e.g., \'{"1": "Software", "2": "Austin", "3": "Senior"}\' or as a list \'["Software", "Austin", "Senior"]\''
     )
     parser.add_argument(
+        "--answers-file",
+        type=str,
+        metavar="FILE",
+        help="Path to JSON file with answers (list or object keyed by index)"
+    )
+    parser.add_argument(
         "--thread-id",
         "-t",
         type=str,
@@ -296,6 +329,25 @@ def main() -> None:
                 sys.exit(1)
         except json.JSONDecodeError as e:
             safe_print(f"❌ Invalid JSON in --answers: {e}")
+            sys.exit(1)
+    elif args.answers_file:
+        try:
+            with open(args.answers_file, 'r', encoding='utf-8') as f:
+                parsed = json.load(f)
+            # Support both dict with string keys "1", "2", "3" and list
+            if isinstance(parsed, list):
+                pre_answers = {str(i+1): ans for i, ans in enumerate(parsed)}
+            elif isinstance(parsed, dict):
+                # Ensure keys are strings
+                pre_answers = {str(k): v for k, v in parsed.items()}
+            else:
+                safe_print(f"❌ --answers-file must contain a JSON object or array")
+                sys.exit(1)
+        except FileNotFoundError:
+            safe_print(f"❌ Answers file not found: {args.answers_file}")
+            sys.exit(1)
+        except json.JSONDecodeError as e:
+            safe_print(f"❌ Invalid JSON in {args.answers_file}: {e}")
             sys.exit(1)
     
     try:

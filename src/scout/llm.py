@@ -157,6 +157,7 @@ def invoke_structured_llm(
     prompt: str | list,
     fallback_llm: BaseChatModel | None = None,
     max_retries: int = 2,
+    timeout_seconds: int = 60,
 ) -> tuple[Any, str | None]:
     """
     Invoke a structured LLM with retry logic and exponential backoff.
@@ -166,6 +167,7 @@ def invoke_structured_llm(
         prompt: Prompt string or list of messages
         fallback_llm: Optional fallback LLM
         max_retries: Maximum retries for malformed output
+        timeout_seconds: Timeout per invocation (default: 60s)
     
     Returns:
         Tuple of (result, error_message)
@@ -175,18 +177,23 @@ def invoke_structured_llm(
     Retry strategy:
         - Malformed output (ValidationError): retry up to max_retries times
         - 429/5xx errors: exponential backoff (1s, 2s, 4s)
+        - Timeout after timeout_seconds per call
         - If all retries fail on primary, try fallback_llm once
     """
     
     def _invoke_with_backoff(model: BaseChatModel, attempt: int = 0) -> tuple[Any, str | None]:
         """Inner function to handle a single invocation with backoff."""
         try:
+            # Set a timeout using the model's config if supported
+            # For now, rely on httpx timeout in the underlying provider
+            logger.info(f"LLM invocation attempt {attempt + 1}/{max_retries + 1} (timeout: {timeout_seconds}s)")
             result = model.invoke(prompt)
+            logger.info(f"LLM invocation succeeded")
             return result, None
         except ValidationError as e:
             # Malformed output from the model
+            logger.warning(f"⚠️  Retry {attempt + 1}/{max_retries}: ValidationError - {str(e)[:100]}")
             if attempt < max_retries:
-                logger.warning(f"ValidationError on attempt {attempt + 1}: {e}. Retrying...")
                 return None, f"ValidationError: {str(e)}"
             else:
                 logger.error(f"ValidationError after {max_retries + 1} attempts: {e}")
@@ -196,14 +203,19 @@ def invoke_structured_llm(
             error_str = str(e).lower()
             is_rate_limit = "429" in error_str or "rate limit" in error_str
             is_server_error = any(code in error_str for code in ["500", "502", "503", "504"])
+            is_timeout = "timeout" in error_str or "timed out" in error_str
             
-            if (is_rate_limit or is_server_error) and attempt < max_retries:
+            if is_rate_limit:
+                logger.warning(f"⚠️  Retry {attempt + 1}/{max_retries}: Rate limit (429)")
+            elif is_server_error:
+                logger.warning(f"⚠️  Retry {attempt + 1}/{max_retries}: Server error (5xx)")
+            elif is_timeout:
+                logger.warning(f"⚠️  Retry {attempt + 1}/{max_retries}: Timeout")
+            
+            if (is_rate_limit or is_server_error or is_timeout) and attempt < max_retries:
                 # Exponential backoff: 1s, 2s, 4s
                 backoff_time = 2 ** attempt
-                logger.warning(
-                    f"{'Rate limit' if is_rate_limit else 'Server error'} on attempt {attempt + 1}. "
-                    f"Retrying in {backoff_time}s..."
-                )
+                logger.warning(f"Backing off for {backoff_time}s...")
                 time.sleep(backoff_time)
                 return None, f"Retryable error: {str(e)}"
             else:

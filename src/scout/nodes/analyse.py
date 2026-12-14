@@ -52,12 +52,16 @@ def analyse_node(state: GraphState) -> dict:
     
     # Process each batch sequentially
     for batch_idx, batch in enumerate(batches):
+        print(f"\n  [Batch {batch_idx + 1}/{len(batches)}] Processing {len(batch)} postings...", end="", flush=True)
+        
         result = analyse_batch(
             batch=batch,
             request=parsed_request,
             batch_index=batch_idx,
             total_batches=len(batches),
         )
+        
+        print(f" done ({len(result['posting_facts'])} facts)", flush=True)
         
         all_facts.extend(result["posting_facts"])
         all_notes.extend(result["run_notes"])
